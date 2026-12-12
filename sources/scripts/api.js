@@ -1,2238 +1,2337 @@
 (function () {
-  'use strict';
-  if (window.__vpp) return;
-  window.__vpp = true;
+'use strict';
+if (window.__vpp) return;
+window.__vpp = true;
 
-  /* ═══════════════════════ trusted types v2 ═══════════════════════ */
-  const ttPolicy = (() => {
-    const TT = (typeof unsafeWindow !== 'undefined' && unsafeWindow.trustedTypes) || window.trustedTypes;
-    if (!TT || typeof TT.createPolicy !== 'function') return null;
-    const opts = { createHTML: s => s, createScript: s => s, createScriptURL: s => s };
-    const names = ['default', 'vpp', 'page-pilot', 'pilot', 'ui'];
-    for (let i = 0; i < 10; i++) names.push('vpp-' + Math.random().toString(36).slice(2, 9));
-    for (const n of names) {
-      try { return TT.createPolicy(n, opts); } catch {}
-    }
-    return null;
-  })();
+/* ═══════════════════════ trusted types v3 ═══════════════════════ */
+const ttPolicy = (() => {
+const TT = (typeof unsafeWindow !== 'undefined' && unsafeWindow.trustedTypes) || window.trustedTypes;
+if (!TT || typeof TT.createPolicy !== 'function') return null;
+const opts = { createHTML: s => s, createScript: s => s, createScriptURL: s => s };
+const names = ['default', 'vpp', 'page-pilot', 'pilot', 'ui'];
+for (let i = 0; i < 10; i++) names.push('vpp-' + Math.random().toString(36).slice(2, 9));
+for (const n of names) {
+try { return TT.createPolicy(n, opts); } catch {}
+}
+return null;
+})();
 
-  const asHTML = s => { try { return ttPolicy ? ttPolicy.createHTML(s) : s; } catch { return s; } };
-  const asScript = s => { try { return ttPolicy ? ttPolicy.createScript(s) : s; } catch { return s; } };
-  const asURL = s => { try { return ttPolicy ? ttPolicy.createScriptURL(s) : s; } catch { return s; } };
+const asHTML = s => { try { return ttPolicy ? ttPolicy.createHTML(s) : s; } catch { return s; } };
+const asScript = s => { try { return ttPolicy ? ttPolicy.createScript(s) : s; } catch { return s; } };
+const asURL = s => { try { return ttPolicy ? ttPolicy.createScriptURL(s) : s; } catch { return s; } };
 
-  function setHTML(el, str) {
-    if (!el) return;
-    try { el.innerHTML = asHTML(str); return; } catch {}
-    const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
-    el.replaceChildren(...[...d.body.childNodes].map(n => document.importNode(n, true)));
+function setHTML(el, str) {
+if (!el) return;
+try { el.innerHTML = asHTML(str); return; } catch {}
+const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
+el.replaceChildren(...[...d.body.childNodes].map(n => document.importNode(n, true)));
+}
+
+function appendHTML(el, str) {
+if (!el) return;
+const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
+el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
+}
+
+/* ═══════════════════════ storage ═══════════════════════ */
+const bridge = window.__vppGM;
+const storageSubs = new Set();
+const gstore = (bridge && typeof bridge.get === 'function' && typeof bridge.set === 'function')
+? {
+shared: true,
+get: (k, d) => { try { const v = bridge.get(k, d); return v == null ? d : v; } catch { return d; } },
+set: (k, v) => { try { bridge.set(k, v); } catch (e) { console.warn('[Page Pilot] shared storage write failed', e); } },
+subscribe: fn => typeof bridge.subscribe === 'function' ? bridge.subscribe(fn) : () => {}
+}
+: {
+shared: false,
+get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
+set: (k, v) => { try { localStorage.setItem(k, v); } catch {} try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {} },
+subscribe: fn => { storageSubs.add(fn); return () => storageSubs.delete(fn); }
+};
+if (!gstore.shared) {
+addEventListener('storage', e => {
+if (!e.key) return;
+for (const fn of storageSubs) { try { fn(e.key, e.newValue, true); } catch {} }
+});
+try {
+const bc = new BroadcastChannel('vpp-global-settings');
+bc.onmessage = e => { const d = e.data || {}; for (const fn of storageSubs) { try { fn(d.key, d.value, true); } catch {} } };
+window.__vppStorageChannel = bc;
+} catch {}
+}
+
+/* ═══════════════════════ config ═══════════════════════ */
+const CFG_KEY = 'vpp.cfg.v3';
+const POS_KEY = 'vpp.pos.v1';
+const MODEL = 'gemini-3.5-flash-lite';
+
+const DEFAULTS = {
+apiKey: '', model: MODEL,
+maxElements: 200, maxText: 9000,
+includeText: true, includeImages: true,
+review: true, autoRounds: true, typeSpeed: 0,
+silentAnswers: false, autoSubmit: false,
+theme: 'glass', motion: true, quizDelay: 120
+};
+
+const store = {
+read() {
+try {
+const raw = gstore.get(CFG_KEY, null);
+const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
+v.model = MODEL;
+return v;
+} catch { return { ...DEFAULTS }; }
+},
+write(v) {
+const copy = { ...v, model: MODEL };
+try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
+}
+};
+let cfg = store.read();
+let settingsOpen = false;
+gstore.subscribe?.((key, value) => {
+if (key === CFG_KEY) {
+try {
+const incoming = { ...DEFAULTS, ...(typeof value === 'string' ? JSON.parse(value) : value || {}) };
+incoming.model = MODEL;
+incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
+incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
+cfg = incoming;
+if (!settingsOpen) draft = { ...cfg };
+applyTheme();
+if (settingsOpen && body) {
+const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion' };
+for (const [id, keyName] of Object.entries(fields)) {
+const el = body.querySelector('#' + id);
+if (!el || document.activeElement === el) continue;
+if (el.type === 'checkbox') el.checked = !!cfg[keyName]; else el.value = cfg[keyName] ?? '';
+}
+}
+} catch (e) { console.warn('[Page Pilot] ignored invalid synced settings', e); }
+} else if (key === POS_KEY) {
+try {
+const next = typeof value === 'string' ? JSON.parse(value) : value;
+if (Number.isFinite(next?.left) && Number.isFinite(next?.top)) {
+pos = next;
+if (panel && panel.style.display !== 'none') placePanel();
+}
+} catch {}
+}
+});
+
+let pos = (() => {
+try {
+const raw = gstore.get(POS_KEY, '');
+if (!raw) return null;
+const p = JSON.parse(raw);
+return Number.isFinite(p?.left) && Number.isFinite(p?.top) ? p : null;
+} catch { return null; }
+})();
+
+const savePos = () => {
+if (!panel) return;
+const l = parseFloat(panel.style.left);
+const t = parseFloat(panel.style.top);
+if (!Number.isFinite(l) || !Number.isFinite(t)) return;
+pos = { left: l, top: t };
+try { gstore.set(POS_KEY, JSON.stringify(pos)); } catch {}
+};
+
+/* ═══════════════════════ helpers ═══════════════════════ */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&', '<': '<', '>': '>', '"': '"' }[c]));
+const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
+const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+const flat = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const clean = s => String(s ?? '').replace(/\u200b/g, '');
+
+async function waitFor(fn, ms = 1300, step = 55) {
+const end = performance.now() + ms;
+while (performance.now() < end) {
+if (fn()) return true;
+await sleep(step);
+}
+return !!fn();
+}
+
+const VIEW = (() => {
+const cands = [];
+try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow) cands.push(unsafeWindow); } catch {}
+try { if (document.defaultView) cands.push(document.defaultView); } catch {}
+for (const w of cands) {
+try { new MouseEvent('vpptest', { view: w }); return w; } catch {}
+}
+return null;
+})();
+
+function uiEvent(target, type, { x = 0, y = 0, buttons = 0, pointer = false } = {}) {
+if (!target) return null;
+const Ctor = pointer && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons };
+if (pointer) { init.pointerId = 1; init.pointerType = 'mouse'; init.isPrimary = true; }
+if (VIEW) init.view = VIEW;
+
+let ev = null;
+try {
+  ev = new Ctor(type, init);
+} catch {
+  try {
+    delete init.view;
+    ev = new Ctor(type, init);
+  } catch {
+    try { ev = new MouseEvent(type.replace(/^pointer/, 'mouse'), { bubbles: true, cancelable: true, clientX: x, clientY: y }); } catch { return null; }
   }
+}
+try { target.dispatchEvent(ev); } catch {}
+return ev;
 
-  function appendHTML(el, str) {
-    if (!el) return;
-    const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
-    el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
+}
+
+const LUCIDE = {
+sparkles: <path d="m12 3 1.9 4.7 4.7 1.9-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9Z"/><path d="M19 15v4M21 17h-4M5 3v3M6.5 4.5h-3"/>,
+search: <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>,
+x: <path d="M18 6 6 18M6 6l12 12"/>,
+check: <path d="M20 6 9 17l-5-5"/>,
+settings: <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>,
+shield: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>,
+alert: <path d="m10.3 3.9-8.5 14.1A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>,
+square: <rect x="4" y="4" width="16" height="16" rx="2.5"/>,
+refresh: <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>,
+type: <path d="M4 7V4h16v3M9 20h6M12 4v16"/>,
+send: <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/>,
+wand: <path d="m15 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1Z"/><path d="M4 20 13 11M14 20l1-2 2-1-2-1-1-2-1 2-2 1 2 1Z"/>,
+doc: <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v5h5M8 13h8M8 17h5"/>,
+chevron: <path d="m6 9 6 6 6-6"/>,
+bold: <path d="M6 4h7a4 4 0 0 1 0 8H6zM6 12h8a4 4 0 0 1 0 8H6z"/>,
+italic: <path d="M19 4h-9M14 20H5M15 4 9 20"/>,
+underline: <path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/>,
+marker: <path d="m9 11-6 6v3h3l6-6M22 12l-4.5 4.5L13 12l4.5-4.5a2 2 0 0 1 2.8 0l1.7 1.7a2 2 0 0 1 0 2.8Z"/>,
+heading: <path d="M6 4v16M18 4v16M6 12h12"/>,
+select: <path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4"/>,
+grip: <circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/>,
+arrow: <path d="M5 12h14M13 6l6 6-6 6"/>,
+play: <path d="M6 4l14 8-14 8z"/>,
+clock: <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>,
+lock: <rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+};
+const icon = (n, s = 15) =>
+<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[n] || ''}</svg>;
+
+const TICK = <svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5 9.7 17.7 19.7 6.6"/></svg>;
+const LOGO = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 14.6 9l6.4 2.6-6.4 2.6L12 20.6 9.4 14.2 3 11.6 9.4 9Z"/></svg>;
+
+/* ═══════════════════════ state ═══════════════════════ */
+let host, root, panel, body, input, autoPill;
+let running = false, cancelled = false, busy = false, busySince = 0;
+let runSeq = 0, lastAutoPress = 0;
+let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
+let markRaf = 0, sig = '', lastImages = [], softNote = '', tinted = [], docLen = 0;
+let glassLens = null, glassBusy = false;
+const activeAborts = new Set();
+
+const setBusy = v => { busy = !!v; busySince = v ? Date.now() : 0; };
+
+function abortAll() {
+for (const c of activeAborts) { try { c.abort(); } catch {} }
+activeAborts.clear();
+}
+
+/* ═══════════════════════ styles ═══════════════════════ */
+const CSS = `
+.vpp-root { all: initial; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+z-index: 2147483647; pointer-events: none; direction: ltr;
+--ink:#f0f2f6; --dim:#a3aab8; --faint:#767d8c;
+--ok:#6fe0a6; --warn:#f3bd6a; --bad:#f78b8b; --accent:#b6a4f8;
+--line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.16);
+--card:rgba(255,255,255,.055); --card-2:rgba(255,255,255,.10);
+font-family: -apple-system, "SF Pro Text", ui-sans-serif, "Segoe UI", Inter, system-ui, sans-serif;
+font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
+-webkit-font-smoothing: antialiased; }
+.vpp-root * { box-sizing: border-box; font-family: inherit; }
+.vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
+
+.vpp-root .wrap {
+  position: absolute; top: 18px; right: 18px; width: 424px;
+  max-height: min(84vh, 820px); display: flex; flex-direction: column;
+  border-radius: 22px; overflow: hidden; color: var(--ink);
+  background: linear-gradient(165deg, rgba(30,34,45,.80), rgba(13,15,22,.86));
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 34px 80px -28px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.14);
+  z-index: 2147483000; pointer-events: auto !important;
+  animation: vppPopIn .22s cubic-bezier(.22,1,.36,1);
+}
+@keyframes vppPopIn { from { transform: translateY(-8px) scale(.985); } }
+
+.vpp-root header, .vpp-root .scroll, .vpp-root footer { position: relative; z-index: 3; }
+
+.vpp-root header { display: flex; align-items: center; gap: 11px; padding: 12px 12px 12px 14px;
+  cursor: grab; user-select: none; background: rgba(255,255,255,.045);
+  border-bottom: 1px solid var(--line); }
+.vpp-root header.drag { cursor: grabbing; }
+.vpp-root .mark { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
+  flex: 0 0 auto; background: #fff; color: #0d0f16; box-shadow: 0 2px 10px rgba(0,0,0,.45); }
+.vpp-root .mark svg { width: 15px; height: 15px; }
+.vpp-root .hd { flex: 1; min-width: 0; }
+.vpp-root .hd b { display: block; font-size: 12.5px; font-weight: 660; letter-spacing: .1px; }
+.vpp-root .hd span { display: block; font-size: 10.5px; color: var(--faint); }
+.vpp-root .ico { background: var(--card); border: 1px solid var(--line); color: var(--dim);
+  cursor: pointer; padding: 6px; border-radius: 9px; display: grid; place-items: center;
+  transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s, color .14s; }
+.vpp-root .ico:hover { background: var(--card-2); color: #fff; transform: rotate(22deg); }
+.vpp-root .ico:active { transform: scale(.9); }
+
+.vpp-root .scroll { overflow-y: auto; padding: 14px; flex: 1; scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent; }
+.vpp-root .scroll::-webkit-scrollbar { width: 8px; }
+.vpp-root .scroll::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 8px; }
+
+.vpp-root .meta { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 11px; }
+.vpp-root .tag { font-size: 10px; padding: 3px 9px; border-radius: 999px; display: inline-flex;
+  align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--line); color: var(--dim); }
+.vpp-root .tag.live { color: #eef1f6; border-color: var(--line-2); background: var(--card-2); }
+.vpp-root .tag.ok { color: var(--ok); border-color: rgba(111,224,166,.30); background: rgba(111,224,166,.10); }
+.vpp-root .tag.warn { color: var(--warn); border-color: rgba(243,189,106,.30); background: rgba(243,189,106,.10); }
+.vpp-root .tag svg { width: 11px; height: 11px; }
+
+.vpp-root .summary { color: #d3d7e0; margin: 0 0 12px; }
+
+.vpp-root .opts { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line); display: grid; gap: 8px; }
+.vpp-root .opts b { font-size: 9.5px; letter-spacing: .75px; text-transform: uppercase; color: var(--dim);
+  display: flex; align-items: center; gap: 5px; }
+.vpp-root .opts b svg { width: 11px; height: 11px; }
+
+.vpp-root .step { position: relative; display: grid; grid-template-columns: 24px 1fr; gap: 10px;
+  padding: 10px; border-radius: 12px; margin-bottom: 7px;
+  background: var(--card); border: 1px solid var(--line);
+  animation: vppStepIn .2s cubic-bezier(.22,1,.36,1) backwards; }
+@keyframes vppStepIn { from { opacity:0; transform: translateY(5px); } }
+.vpp-root .step.bad { border-color: rgba(247,139,139,.32); background: rgba(247,139,139,.07); }
+.vpp-root .step.blank { border-style: dashed; }
+
+.vpp-root .step .n { position: relative; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
+  background: var(--card-2); color: #e6e9f0; font-size: 10.5px; font-weight: 700; margin-top: 1px;
+  transition: background .2s; }
+.vpp-root .step .n b { font-weight: 700; transition: opacity .15s; }
+.vpp-root .tick { width: 12px; height: 12px; position: absolute; inset: 0; margin: auto; opacity: 0; color: var(--ok); }
+.vpp-root .tick path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 24; stroke-dashoffset: 24; }
+.vpp-root .step.ok .n { background: rgba(111,224,166,.16); box-shadow: inset 0 0 0 1px rgba(111,224,166,.38); }
+.vpp-root .step.ok .n b { opacity: 0; }
+.vpp-root .step.ok .tick { opacity: 1; }
+.vpp-root .step.ok .tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .38s cubic-bezier(.65,0,.35,1) .04s; }
+
+.vpp-root .act { font-weight: 700; font-size: 9.5px; letter-spacing: .75px; text-transform: uppercase;
+  color: #b8bece; display: inline-flex; align-items: center; gap: 4px; }
+.vpp-root .act svg { width: 11px; height: 11px; }
+.vpp-root .lbl { color: var(--ink); word-break: break-word; margin-top: 1px; }
+.vpp-root .val { color: #d9dde6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+  background: rgba(0,0,0,.34); border: 1px solid var(--line); border-radius: 7px;
+  padding: 5px 8px; margin-top: 5px; word-break: break-word; white-space: pre-wrap;
+  max-height: 90px; overflow: auto; }
+.vpp-root .why { color: var(--dim); font-size: 11.5px; margin-top: 4px; }
+.vpp-root .note-line { font-size: 11px; margin-top: 4px; display: flex; align-items: center; gap: 4px; }
+.vpp-root .note-line.ok { color: var(--ok); }
+.vpp-root .note-line.err { color: var(--bad); }
+.vpp-root .note-line.skip { color: var(--warn); }
+.vpp-root .note-line svg { width: 11px; height: 11px; flex: 0 0 auto; }
+
+.vpp-root .box { margin: 11px 0 0; padding: 10px 12px; border-radius: 12px; font-size: 11.5px;
+  animation: vppStepIn .2s cubic-bezier(.22,1,.36,1); }
+.vpp-root .box b { margin-bottom: 4px; display: flex; align-items: center; gap: 5px; }
+.vpp-root .box svg { width: 12px; height: 12px; }
+.vpp-root .box.warn { background: rgba(243,189,106,.09); border: 1px solid rgba(243,189,106,.26); color: #f6cc8c; }
+.vpp-root .box.warn b { color: #ffd9a0; }
+.vpp-root .box.bad { background: rgba(247,139,139,.09); border: 1px solid rgba(247,139,139,.28); color: #ffb9b9; }
+.vpp-root .box.bad b { color: #ff9d9d; }
+.vpp-root .box li { margin-left: 15px; }
+
+.vpp-root .empty { text-align: center; padding: 28px 16px 20px; color: var(--faint); }
+.vpp-root .orb { width: 52px; height: 52px; margin: 0 auto 13px; border-radius: 16px; display: grid; place-items: center;
+  background: var(--card); border: 1px solid var(--line-2); color: #dfe3eb;
+  animation: vppFloat 4.5s ease-in-out infinite; }
+@keyframes vppFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.vpp-root .empty p { margin: 0 0 4px; font-size: 12.5px; color: #ccd1dc; }
+.vpp-root .empty small { font-size: 11px; color: var(--faint); }
+
+.vpp-root .load { padding: 14px 4px; }
+.vpp-root .load-top { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; font-size: 12px; color: #ccd1dc; }
+.vpp-root .load-sub { font-size: 11px; color: var(--faint); margin: 0 0 12px 23px; min-height: 15px;
+  display: flex; align-items: center; gap: 4px; }
+.vpp-root .load-sub svg { width: 11px; height: 11px; }
+.vpp-root .spin { width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto;
+  border: 2px solid rgba(255,255,255,.18); border-top-color: var(--accent); animation: vppSp .7s linear infinite; }
+@keyframes vppSp { to { transform: rotate(360deg); } }
+.vpp-root .skel { position: relative; height: 10px; border-radius: 5px; margin-bottom: 8px;
+  background: var(--card); overflow: hidden; }
+.vpp-root .skel::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.10), transparent);
+  animation: vppSweep 1.1s linear infinite; }
+@keyframes vppSweep { to { transform: translateX(100%); } }
+
+.vpp-root footer { border-top: 1px solid var(--line); padding: 10px; display: grid; gap: 8px;
+  background: rgba(255,255,255,.04); }
+.vpp-root .row { display: flex; gap: 8px; }
+.vpp-root .btn { position: relative; flex: 1; border: 0; border-radius: 11px; padding: 10px; font-size: 12px;
+  font-weight: 660; cursor: pointer; overflow: hidden; font-family: inherit; line-height: 1.2;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s, box-shadow .14s; }
+.vpp-root .btn svg { width: 13px; height: 13px; }
+.vpp-root .btn::after { content: ''; position: absolute; inset: 0; border-radius: inherit;
+  background: radial-gradient(120px 60px at var(--mx,50%) var(--my,50%), rgba(255,255,255,.28), transparent 70%);
+  opacity: 0; transition: opacity .2s; pointer-events: none; }
+.vpp-root .btn:hover:not(:disabled)::after { opacity: 1; }
+.vpp-root .btn:hover:not(:disabled) { transform: translateY(-1px); }
+.vpp-root .btn:active:not(:disabled) { transform: scale(.975); }
+.vpp-root .btn.go { background: #fff; color: #0d0f16; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.vpp-root .btn.go:hover:not(:disabled) { background: #e9ebef; box-shadow: 0 8px 22px rgba(0,0,0,.45); }
+.vpp-root .btn.ghost { background: var(--card); color: #dde1e9; border: 1px solid var(--line); }
+.vpp-root .btn.ghost:hover:not(:disabled) { background: var(--card-2); }
+.vpp-root .btn.stop { background: rgba(247,139,139,.14); color: #ffb9b9; border: 1px solid rgba(247,139,139,.32); }
+.vpp-root .btn:disabled { opacity: .34; cursor: not-allowed; }
+
+.vpp-root .composer { display: flex; gap: 8px; }
+.vpp-root textarea { flex: 1; resize: none; height: 36px; min-height: 36px; max-height: 110px;
+  background: rgba(0,0,0,.32); border: 1px solid var(--line); border-radius: 11px;
+  color: var(--ink); padding: 9px 11px; font-size: 12px; font-family: inherit; outline: none;
+  transition: border-color .14s, box-shadow .14s; }
+.vpp-root textarea:focus { border-color: rgba(182,164,248,.55); box-shadow: 0 0 0 3px rgba(182,164,248,.12); }
+.vpp-root textarea::placeholder { color: var(--faint); }
+.vpp-root .send { width: 36px; flex: 0 0 auto; background: var(--card); border: 1px solid var(--line);
+  border-radius: 11px; color: #dde1e9; cursor: pointer; display: grid; place-items: center;
+  transition: .16s cubic-bezier(.34,1.56,.64,1); }
+.vpp-root .send:hover:not(:disabled) { background: #fff; color: #0d0f16; transform: rotate(-8deg) scale(1.06); }
+.vpp-root .send:disabled { opacity: .34; cursor: not-allowed; }
+
+/* ── settings sheet ── */
+.vpp-root .set { display: grid; gap: 13px; }
+.vpp-root .tabs { position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 2px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.30);
+  border: 1px solid var(--line); --i: 0; }
+.vpp-root .tabs::before { content: ''; position: absolute; top: 3px; bottom: 3px; left: 3px;
+  width: calc((100% - 6px) / 4); border-radius: 9px; background: var(--card-2);
+  box-shadow: 0 2px 10px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.14);
+  transform: translateX(calc(var(--i) * 100%));
+  transition: transform .34s cubic-bezier(.34,1.4,.64,1); }
+.vpp-root .tab { position: relative; z-index: 1; border: 0; background: none; cursor: pointer;
+  font: 600 11px/1 inherit; color: var(--dim); padding: 9px 4px; border-radius: 9px;
+  transition: color .18s; }
+.vpp-root .tab:hover { color: #e6e9f0; }
+.vpp-root .tab.on { color: #fff; }
+
+.vpp-root .sec { display: grid; gap: 12px; animation: vppSecIn .26s cubic-bezier(.22,1,.36,1); }
+@keyframes vppSecIn { from { opacity: 0; transform: translateY(7px); } }
+
+.vpp-root label.f { display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 9.5px; color: var(--dim); font-weight: 700; letter-spacing: .75px; text-transform: uppercase; }
+.vpp-root label.f .num { font-size: 10px; color: var(--accent); letter-spacing: 0;
+  font-variant-numeric: tabular-nums; text-transform: none; }
+.vpp-root input[type=text], .vpp-root input[type=password] {
+  background: rgba(0,0,0,.32); border: 1px solid var(--line); border-radius: 10px;
+  color: var(--ink); padding: 9px 11px; font-size: 12px; outline: none; width: 100%;
+  font-family: inherit; transition: border-color .14s, box-shadow .14s; }
+.vpp-root input:focus { border-color: rgba(182,164,248,.55); box-shadow: 0 0 0 3px rgba(182,164,248,.12); }
+
+.vpp-root .lockrow { display: flex; align-items: center; gap: 8px; padding: 9px 11px;
+  border-radius: 10px; border: 1px dashed var(--line-2); background: rgba(0,0,0,.22);
+  color: #ccd1dc; font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.vpp-root .lockrow svg { width: 12px; height: 12px; color: var(--accent); flex: 0 0 auto; }
+
+.vpp-root input[type=range] { width: 100%; appearance: none; -webkit-appearance: none;
+  height: 22px; background: none; cursor: pointer; }
+.vpp-root input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent) var(--p,0%), rgba(255,255,255,.13) var(--p,0%)); }
+.vpp-root input[type=range]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none;
+  width: 15px; height: 15px; margin-top: -5.5px; border-radius: 50%; background: #fff;
+  border: 0; box-shadow: 0 2px 8px rgba(0,0,0,.55);
+  transition: transform .16s cubic-bezier(.34,1.56,.64,1); }
+.vpp-root input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.18); }
+.vpp-root input[type=range]:active::-webkit-slider-thumb { transform: scale(.94); }
+.vpp-root input[type=range]::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255,255,255,.13); }
+.vpp-root input[type=range]::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--accent); }
+.vpp-root input[type=range]::-moz-range-thumb { width: 15px; height: 15px; border: 0; border-radius: 50%;
+  background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.55); }
+
+.vpp-root .chk { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #dde1e9;
+  cursor: pointer; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent;
+  transition: background .14s, border-color .14s; }
+.vpp-root .chk:hover { background: var(--card); border-color: var(--line); }
+.vpp-root .chk input { appearance: none; -webkit-appearance: none; width: 17px; height: 17px;
+  flex: 0 0 auto; border-radius: 5px; border: 1.5px solid var(--line-2); background: rgba(0,0,0,.35);
+  cursor: pointer; position: relative; transition: background .16s, border-color .16s; }
+.vpp-root .chk input::after { content: ''; position: absolute; left: 4.5px; top: 1.5px; width: 5px; height: 9px;
+  border-right: 2px solid #0d0f16; border-bottom: 2px solid #0d0f16; transform: rotate(42deg) scale(.5);
+  opacity: 0; transition: opacity .16s, transform .2s cubic-bezier(.34,1.56,.64,1); }
+.vpp-root .chk input:checked { background: #fff; border-color: #fff; }
+.vpp-root .chk input:checked::after { opacity: 1; transform: rotate(42deg) scale(1); }
+
+.vpp-root .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.vpp-root .seg button { display: grid; gap: 7px; justify-items: center; padding: 12px 8px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--card);
+  color: var(--dim); font: 600 11px/1 inherit; cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s, transform .16s; }
+.vpp-root .seg button:hover { transform: translateY(-1px); color: #fff; }
+.vpp-root .seg button.on { border-color: rgba(182,164,248,.6); background: rgba(182,164,248,.13); color: #fff; }
+.vpp-root .seg .sw { width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--line-2); }
+.vpp-root .seg .sw.glass { background: linear-gradient(140deg, rgba(90,110,150,.55), rgba(20,24,34,.6));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+.vpp-root .seg .sw.dark { background: #0f1116; box-shadow: inset 0 0 0 1px #262a34; }
+
+.vpp-root .hint { font-size: 10.5px; color: var(--faint); line-height: 1.55; }
+.vpp-root .hint a { color: #ccd1dc; }
+
+/* ── dark theme ── */
+.vpp-root.dark .wrap { background: #101218; -webkit-backdrop-filter: none; backdrop-filter: none;
+  border-color: #23262f; box-shadow: 0 26px 64px -26px rgba(0,0,0,.95); }
+.vpp-root.dark header { background: #15171e; }
+.vpp-root.dark footer { background: #14161c; }
+.vpp-root.dark .step, .vpp-root.dark .opts, .vpp-root.dark .orb,
+.vpp-root.dark .btn.ghost, .vpp-root.dark .send, .vpp-root.dark .ico, .vpp-root.dark .seg button,
+.vpp-root.dark .tag, .vpp-root.dark .skel { background: #191c24; border-color: #262a34; }
+.vpp-root.dark .val, .vpp-root.dark textarea, .vpp-root.dark input[type=text],
+.vpp-root.dark input[type=password], .vpp-root.dark .tabs, .vpp-root.dark .lockrow { background: #0c0e13; }
+.vpp-root.dark .btn.go { box-shadow: none; }
+
+/* ── no motion ── */
+.vpp-root.no-motion *, .vpp-root.no-motion *::before, .vpp-root.no-motion *::after {
+  animation: none !important; transition: none !important; }
+
+.vpp-root .mk { position: fixed; pointer-events: none; border-radius: 8px;
+  border: 1.5px solid rgba(255,255,255,.95); background: rgba(182,164,248,.16);
+  box-shadow: 0 0 0 2px rgba(0,0,0,.6);
+  animation: vppMkIn .16s cubic-bezier(.22,1,.36,1) backwards; z-index: 2147483646; }
+@keyframes vppMkIn { from { opacity:0; transform: scale(.94); } }
+.vpp-root .mk span { position: absolute; top: -9px; left: -9px; width: 19px; height: 19px; border-radius: 6px;
+  background: #fff; color: #0d0f16; font: 700 10px/19px -apple-system, system-ui; text-align: center;
+  box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+.vpp-root .mk.bad { border-color: var(--bad); background: rgba(247,139,139,.16); }
+.vpp-root .mk.bad span { background: var(--bad); }
+.vpp-root .mk.done { border-color: var(--ok); background: rgba(111,224,166,.16); }
+.vpp-root .mk.done span { background: var(--ok); }
+
+/* ── corner spinner: spinner only, no box ── */
+.vpp-root .auto { position: fixed; right: 24px; bottom: 24px; display: flex;
+  align-items: center; justify-content: center; z-index: 2147483647; pointer-events: none;
+  background: none; border: 0; box-shadow: none; padding: 0; }
+.vpp-root .auto .spin { width: 20px; height: 20px; border-width: 2.5px;
+  border-color: rgba(255,255,255,.24); border-top-color: #fff;
+  filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
+
+/* ── Page Pilot visual refresh: layered glass, crisp type, softer motion ── */
+.vpp-root { --vpp-accent:#7c9cff; --vpp-accent-2:#b6a4f8; color-scheme:dark; }
+.vpp-root .wrap { border:1px solid rgba(169,190,255,.20); border-radius:20px;
+  background:linear-gradient(145deg,rgba(20,25,42,.94),rgba(10,13,23,.96));
+  box-shadow:0 28px 90px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.09);
+  overflow:hidden; }
+.vpp-root header { min-height:62px; padding:13px 15px; background:linear-gradient(110deg,rgba(115,145,255,.13),transparent 70%);
+  border-bottom:1px solid rgba(255,255,255,.08); }
+.vpp-root .mark { border-radius:12px; background:linear-gradient(145deg,#7896ff,#a58aff);
+  box-shadow:0 6px 24px rgba(116,143,255,.28); }
+.vpp-root .hd b { letter-spacing:-.025em; font-size:14px; }
+.vpp-root .hd span { color:#9ba8c3; }
+.vpp-root .scroll { scrollbar-color:rgba(160,177,220,.32) transparent; }
+.vpp-root .step,.vpp-root .opts,.vpp-root .orb { border-color:rgba(178,194,235,.14);
+  background:linear-gradient(145deg,rgba(255,255,255,.055),rgba(255,255,255,.018));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.035); }
+.vpp-root .btn { border-radius:11px; font-weight:650; transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease; }
+.vpp-root .btn.go { background:linear-gradient(115deg,#718fff,#9b82f2); color:#fff;
+  box-shadow:0 7px 22px rgba(116,139,255,.22),inset 0 1px 0 rgba(255,255,255,.24); }
+.vpp-root .btn.go:hover { box-shadow:0 10px 28px rgba(116,139,255,.32); transform:translateY(-1px); }
+.vpp-root .btn.ghost,.vpp-root .ico,.vpp-root .send { border-color:rgba(185,199,235,.16); background:rgba(255,255,255,.045); }
+.vpp-root textarea,.vpp-root input[type=text],.vpp-root input[type=password],.vpp-root .tabs,.vpp-root .lockrow {
+  border-color:rgba(185,199,235,.16); background:rgba(4,8,18,.48); border-radius:11px; }
+.vpp-root :is(button,input,textarea):focus-visible { outline:2px solid rgba(139,164,255,.85); outline-offset:2px; }
+.vpp-root .tab.on { color:#fff; background:linear-gradient(120deg,rgba(119,148,255,.22),rgba(177,142,255,.12)); }
+.vpp-root .box { border-radius:13px; }
+.vpp-root .auto .spin { width:22px; height:22px; border-color:rgba(155,176,255,.25); border-top-color:#aebfff;
+  filter:drop-shadow(0 0 10px rgba(124,156,255,.55)); }
+.vpp-root.dark .wrap { background:linear-gradient(145deg,#171b29,#0c0f18); border-color:rgba(169,190,255,.16); }
+@media (max-width:520px) { .vpp-root .wrap { width:min(94vw,424px); max-height:88vh; border-radius:17px; } }
+@media (prefers-reduced-motion: reduce) {
+  .vpp-root .wrap, .vpp-root .step, .vpp-root .box, .vpp-root .mk, .vpp-root .skel::after,
+  .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
+}
+
+`;
+
+/* ═══════════════════════ glass ═══════════════════════ */
+const GLASS_CDN = 'https://cdn.jsdelivr.net/gh/naughtyduk/liquidGL@main/package/liquidGL.js';
+let glPromise = null;
+
+const glassReady = () => typeof window.liquidGL === 'function';
+
+function glassByScript() {
+return new Promise((res, rej) => {
+if (glassReady()) return res(window.liquidGL);
+const s = document.createElement('script');
+s.src = asURL(GLASS_CDN);
+s.async = true;
+s.onload = () => glassReady() ? res(window.liquidGL) : rej(new Error('no global'));
+s.onerror = () => rej(new Error('script blocked'));
+(document.head || document.documentElement).appendChild(s);
+setTimeout(() => rej(new Error('script timeout')), 7000);
+});
+}
+
+async function glassByEval() {
+const r = await fetch(GLASS_CDN, { credentials: 'omit' });
+if (!r.ok) throw new Error('glass ' + r.status);
+let src = await r.text();
+src = src.replace(/^\sexport\s+default\s+[A-Za-z_$][\w$]\s*;?\s*$/m, '');
+eval(asScript(src + '\n//# sourceURL=liquidgl.js'));
+if (!glassReady()) throw new Error('no global after eval');
+return window.liquidGL;
+}
+
+function loadGlass() {
+if (glassReady()) return Promise.resolve(window.liquidGL);
+if (glPromise) return glPromise;
+glPromise = glassByScript().catch(() => glassByEval()).catch(() => null);
+return glPromise;
+}
+
+async function ensureGlass() {
+if (glassLens || glassBusy || !panel || cfg.theme !== 'glass') return;
+glassBusy = true;
+try {
+const lib = await loadGlass();
+if (typeof lib !== 'function' || glassLens || !panel || cfg.theme !== 'glass') return;
+const lens = lib({
+engine: 'auto', snapshot: 'body', target: '.vpp-glass',
+zIndex: 2147483000, resolution: 1.6,
+refraction: 0.052, aberration: 0.06,
+bevelDepth: 0.15, bevelWidth: 0.085,
+frost: 3, tint: 'rgba(9,11,18,0.44)',
+shadow: true, specular: true, reveal: 'none', magnify: 1
+});
+if (!lens) return;
+glassLens = lens;
+panel.classList.add('gl');
+setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 240);
+} catch {
+glassLens = null;
+} finally {
+glassBusy = false;
+}
+}
+
+function dropGlass() {
+if (!glassLens) return;
+try { glassLens.destroy?.(); } catch {}
+glassLens = null;
+try { panel?.classList.remove('gl'); } catch {}
+}
+
+function applyTheme() {
+if (!host) return;
+host.classList.toggle('dark', cfg.theme === 'dark');
+host.classList.toggle('no-motion', !cfg.motion);
+if (cfg.theme === 'glass') setTimeout(ensureGlass, 60);
+else dropGlass();
+}
+
+/* ═══════════════════════ placement ═══════════════════════ */
+function placePanel() {
+if (!panel || panel.style.display === 'none') return;
+const w = panel.offsetWidth || 424;
+const h = panel.offsetHeight || 420;
+const maxL = Math.max(6, innerWidth - w - 6);
+const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
+
+let l = pos ? pos.left : innerWidth - w - 18;
+let t = pos ? pos.top : 18;
+
+l = Math.min(Math.max(6, l), maxL);
+t = Math.min(Math.max(6, t), maxT);
+
+panel.style.right = 'auto';
+panel.style.left = l + 'px';
+panel.style.top = t + 'px';
+pos = { left: l, top: t };
+
+}
+
+function reveal() {
+if (!panel) return;
+panel.style.display = 'flex';
+requestAnimationFrame(placePanel);
+}
+
+/* ═══════════════════════ dom utils ═══════════════════════ */
+const visible = el => {
+if (!el || !el.isConnected) return false;
+const r = el.getBoundingClientRect();
+if (r.width < 3 || r.height < 3) return false;
+const s = getComputedStyle(el);
+return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+};
+
+const labelFor = el => {
+const a = el.getAttribute('aria-label'); if (a) return a.trim();
+const by = el.getAttribute('aria-labelledby');
+if (by) {
+const t = by.split(/\s+/).map(i => document.getElementById(i)?.textContent || '').join(' ').trim();
+if (t) return t;
+}
+if (el.labels?.length) return el.labels[0].textContent.trim();
+const w = el.closest('label'); if (w) return w.textContent.trim();
+return '';
+};
+
+function optionText(el) {
+if (!el) return '';
+const own = (el.innerText || '').trim();
+if (own) return own.replace(/\s+/g, ' ');
+const aria = (el.getAttribute('aria-label') || '').trim();
+if (aria) return aria;
+const wrap = el.closest('label, li, [role=radio], [role=checkbox], [role=option], .freebirdFormviewerViewItemsRadioOptionContainer, .docssharedWizToggleLabeledContainer');
+return (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
+}
+
+const SEL = [
+'input:not([type=hidden]):not([type=submit]):not([type=reset])', 'textarea', 'select', 'button',
+'[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=combobox]',
+'[role=textbox]', '[role=menuitem]', '[role=tab]', '[role=listbox]', '[draggable=true]',
+'[contenteditable=true]', '[contenteditable=""]'
+].join(',');
+
+const isChoiceEl = el => !!el && (
+el.type === 'checkbox' || el.type === 'radio' ||
+['checkbox', 'radio'].includes(el.getAttribute?.('role'))
+);
+
+function describe(el, n) {
+const o = [[${n}], el.tagName.toLowerCase()];
+const t = el.getAttribute('type'); if (t) o.push(type=${t});
+const r = el.getAttribute('role'); if (r) o.push(role=${r});
+const nm = el.getAttribute('name'); if (nm) o.push(name=${nm});
+if (el.getAttribute('draggable') === 'true') o.push('draggable');
+const l = labelFor(el); if (l) o.push(label="${cut(l.replace(/\s+/g, ' '), 80)}");
+
+if (isChoiceEl(el)) {
+  const ot = optionText(el);
+  if (ot && norm(ot) !== norm(l)) o.push(`option="${cut(ot, 110)}"`);
+}
+
+const p = el.getAttribute('placeholder'); if (p) o.push(`placeholder="${cut(p, 60)}"`);
+if (el.required || el.getAttribute('aria-required') === 'true') o.push('required');
+if (el.tagName === 'SELECT') {
+  const ops = [...el.options].slice(0, 14).map(x => x.text.trim()).filter(Boolean);
+  o.push(`options=[${ops.join(' | ')}]`);
+}
+if (el.tagName === 'A') o.push(`href="${cut(el.getAttribute('href') || '', 70)}"`);
+if (el.tagName === 'BUTTON' || r === 'button') {
+  const txt = (el.innerText || '').trim();
+  if (txt) o.push(`text="${cut(txt.replace(/\s+/g, ' '), 60)}"`);
+}
+const on = isOn(el);
+if (on !== null) o.push(on ? 'CHECKED' : 'unchecked');
+else if (el.type === 'password') o.push(el.value ? 'value="••••"' : 'empty');
+else if (el.value) o.push(`value="${cut(el.value, 100)}"`);
+else if (el.isContentEditable && el.innerText.trim()) o.push(`text="${cut(el.innerText.trim(), 90)}"`);
+if ((el.value || el.innerText || '').includes('__')) o.push('HAS_GAP');
+if (el.disabled || el.getAttribute('aria-disabled') === 'true') o.push('disabled');
+return o.join(' ');
+
+}
+
+function isOn(el) {
+if (!el) return null;
+if (el.type === 'checkbox' || el.type === 'radio') return !!el.checked;
+for (const a of ['aria-checked', 'aria-pressed', 'aria-selected']) {
+const v = el.getAttribute(a);
+if (v === 'true' || v === 'false') return v === 'true';
+}
+const cls = typeof el.className === 'string' ? el.className : '';
+if (/isChecked|isSelected|is-selected|checked|selected|chosen/i.test(cls)) return true;
+return null;
+}
+
+function toggleHost(el) {
+const lab = el.closest?.('label');
+if (lab) return lab;
+const role = el.getAttribute('role');
+if (role === 'checkbox' || role === 'radio') {
+return el.closest('[role=checkbox], [role=radio], .docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, li') || el;
+}
+return el;
+}
+
+function questionFor(el) {
+if (!el) return '';
+const lab = labelFor(el);
+if (lab && !/^(your answer|answer|text|entry|response|type here)$/i.test(lab.trim())) return lab;
+const fs = el.closest('fieldset');
+const lg = fs?.querySelector('legend');
+if (lg?.innerText?.trim()) return lg.innerText.trim();
+let node = el.parentElement, hops = 0;
+while (node && hops++ < 4) {
+const h = node.querySelector?.('h1,h2,h3,h4,h5,h6,legend,[role=heading],.question,.prompt,.label,.title');
+if (h && !h.contains(el) && (h.innerText || '').trim()) return h.innerText.trim();
+node = node.parentElement;
+}
+return '';
+}
+
+function overlapScore(a, b) {
+const x = clean(a).toLowerCase(), y = clean(b).toLowerCase();
+let p = 0;
+while (p < x.length && p < y.length && x[p] === y[p]) p++;
+let s = 0;
+while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
+return p + s;
+}
+
+function deltaOf(value, line) {
+const x = clean(value).toLowerCase(), y = clean(line).toLowerCase();
+let p = 0;
+while (p < x.length && p < y.length && x[p] === y[p]) p++;
+let s = 0;
+while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
+return value.slice(p, value.length - s).trim();
+}
+
+async function fillRunInEditable(el, value, hint) {
+const text = el.textContent || '';
+const runs = [...text.matchAll(/_{2,}/g)];
+if (!runs.length) return false;
+let run = runs[0];
+const h = norm(hint || '');
+if (h) {
+const hit = runs.find(m => norm(text).includes(h));
+if (hit) run = hit;
+}
+el.focus();
+el.textContent = text.slice(0, run.index) + value + text.slice(run.index + run[0].length);
+el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
+return true;
+}
+
+/* ═══════════════════════ images ═══════════════════════ */
+const blobToB64 = b => new Promise(res => {
+const fr = new FileReader();
+fr.onload = () => res(String(fr.result).split(',')[1] || null);
+fr.onerror = () => res(null);
+fr.readAsDataURL(b);
+});
+
+async function fetchAsImage(src) {
+if (!src || !/^https?:|^data:/.test(src)) return null;
+try {
+if (src.startsWith('data:')) {
+const m = /^data:([^;]+);base64,(.+)$/.exec(src);
+return m ? { mime: m[1], data: m[2] } : null;
+}
+const r = await fetch(src, { credentials: 'include', mode: 'cors' });
+if (!r.ok) return null;
+const b = await r.blob();
+if (b.size > 1_600_000 || !/^image//.test(b.type)) return null;
+const data = await blobToB64(b);
+return data ? { mime: b.type, data } : null;
+} catch { return null; }
+}
+
+async function collectImages(scope, max = 3) {
+if (!cfg.includeImages || !scope) return [];
+const imgs = [...scope.querySelectorAll('img')]
+.filter(i => !host?.contains(i) && !/.svg(?|$)/i.test(i.getAttribute('src') || ''))
+.slice(0, max);
+
+const out = [];
+for (const img of imgs) {
+  if (!(img.currentSrc || img.src) || img.naturalWidth < 60) {
+    try { img.scrollIntoView({ block: 'center' }); } catch {}
+    await sleep(220);
   }
+  if (visible(img) && img.naturalWidth >= 48) {
+    const rec = { alt: (img.alt || '').trim(), data: null, mime: null };
+    const got = await fetchAsImage(img.currentSrc || img.src);
+    if (got) { rec.mime = got.mime; rec.data = got.data; }
+    if (rec.alt || rec.data) out.push(rec);
+  }
+}
+return out;
 
-  /* ═══════════════════════ storage ═══════════════════════ */
-  const bridge = window.__vppGM;
-  const gstore = (bridge && typeof bridge.get === 'function')
-    ? {
-        get: (k, d) => { try { const v = bridge.get(k); return v == null ? d : v; } catch { return d; } },
-        set: (k, v) => { try { bridge.set(k, v); } catch {} }
-      }
-    : {
-        get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
-        set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
-      };
+}
 
-  /* ═══════════════════════ config ═══════════════════════ */
-  const CFG_KEY = 'vpp.cfg.v3';
-  const POS_KEY = 'vpp.pos.v1';
-  const MODEL = 'gemini-3.5-flash-lite';
+/* ═══════════════════════ input primitives ═══════════════════════ */
+async function typeIntoInput(el, text) {
+el.focus();
+const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
 
-  const DEFAULTS = {
-    apiKey: '', model: MODEL,
-    maxElements: 200, maxText: 9000,
-    includeText: true, includeImages: true,
-    review: true, autoRounds: true, typeSpeed: 0,
-    silentAnswers: false, autoSubmit: false,
-    theme: 'glass', motion: true, quizDelay: 120
-  };
+const slow = cfg.typeSpeed > 20;
+const chunk = slow ? 1 : Math.max(6, Math.ceil(text.length / 25));
 
-  const store = {
-    read() {
-      try {
-        const raw = gstore.get(CFG_KEY, null);
-        const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
-        v.model = MODEL;
-        return v;
-      } catch { return { ...DEFAULTS }; }
-    },
-    write(v) {
-      const copy = { ...v, model: MODEL };
-      try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
-    }
-  };
-  let cfg = store.read();
+let acc = '';
+set.call(el, '');
+el.dispatchEvent(new Event('input', { bubbles: true }));
 
-  let pos = (() => {
+for (let i = 0; i < text.length; i += chunk) {
+  const piece = text.slice(i, i + chunk);
+  acc += piece;
+  set.call(el, acc);
+  el.dispatchEvent(new InputEvent('input', { bubbles: true, data: piece, inputType: 'insertText' }));
+  await sleep(slow ? cfg.typeSpeed : 2);
+}
+
+el.dispatchEvent(new Event('change', { bubbles: true }));
+el.dispatchEvent(new Event('blur', { bubbles: true }));
+
+}
+
+async function insertEditable(el, text, atEnd, replace) {
+el.focus();
+const sel = window.getSelection();
+const range = document.createRange();
+range.selectNodeContents(el);
+if (!replace) {
+if (atEnd) range.collapse(false); else range.collapse(true);
+}
+sel.removeAllRanges(); sel.addRange(range);
+let ok = false;
+try { ok = document.execCommand('insertText', false, text); } catch {}
+if (!ok || !norm(el.innerText).includes(norm(cut(text, 24)))) {
+el.textContent = replace ? text
+: atEnd ? (el.textContent || '') + text
+: text + (el.textContent || '');
+el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+}
+}
+
+function setNative(el, value) {
+if (!el) return;
+el.focus?.();
+if (el.isContentEditable) {
+el.textContent = value;
+} else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+const set = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+if (set) set.call(el, value); else el.value = value;
+} else {
+el.value = value;
+el.textContent = value;
+}
+el.dispatchEvent(new Event('input', { bubbles: true }));
+el.dispatchEvent(new Event('change', { bubbles: true }));
+el.dispatchEvent(new Event('blur', { bubbles: true }));
+}
+
+async function tap(el) {
+if (!el) return false;
+try { el.scrollIntoView({ block: 'center' }); } catch {}
+await sleep(70);
+const r = el.getBoundingClientRect();
+
+if (r.width < 1 || r.height < 1) {
+  try { el.click(); } catch {}
+  await sleep(70);
+  return true;
+}
+
+const x = r.left + r.width / 2;
+const y = r.top + r.height / 2;
+
+let target = el;
+try {
+  const under = document.elementFromPoint(x, y);
+  if (under && (el.contains(under) || under.contains(el))) target = under;
+} catch {}
+
+uiEvent(target, 'pointerover', { x, y, pointer: true });
+uiEvent(target, 'mouseover', { x, y });
+uiEvent(target, 'pointermove', { x, y, pointer: true });
+uiEvent(target, 'mousemove', { x, y });
+await sleep(20);
+
+uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
+uiEvent(target, 'mousedown', { x, y, buttons: 1 });
+await sleep(26);
+uiEvent(target, 'pointerup', { x, y, pointer: true });
+uiEvent(target, 'mouseup', { x, y });
+uiEvent(target, 'click', { x, y });
+await sleep(70);
+return true;
+
+}
+
+async function setChecked(el, want) {
+want = !!want;
+const hostEl = toggleHost(el);
+for (let round = 0; round < 3; round++) {
+const cur = isOn(el);
+if (cur === want) return true;
+await tap(hostEl);
+await waitFor(() => isOn(el) !== null, 500, 45);
+const now = isOn(el);
+if (now === want) return true;
+if (now === null) return true;
+if (hostEl !== el) {
+await tap(el);
+await waitFor(() => isOn(el) === want, 400, 45);
+if (isOn(el) === want) return true;
+}
+}
+return isOn(el) === want;
+}
+
+async function answerTap(el) {
+return setChecked(el, true);
+}
+
+async function dragTo(src, dst) {
+src.scrollIntoView({ block: 'center' });
+await sleep(100);
+const a = src.getBoundingClientRect(), b = dst.getBoundingClientRect();
+const from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+const to = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+
+uiEvent(src, 'pointerdown', { x: from.x, y: from.y, buttons: 1, pointer: true });
+uiEvent(src, 'mousedown', { x: from.x, y: from.y, buttons: 1 });
+const steps = 14;
+for (let i = 1; i <= steps; i++) {
+  const x = from.x + (to.x - from.x) * (i / steps);
+  const y = from.y + (to.y - from.y) * (i / steps);
+  uiEvent(document, 'pointermove', { x, y, buttons: 1, pointer: true });
+  uiEvent(dst, 'mousemove', { x, y, buttons: 1 });
+  await sleep(12);
+}
+uiEvent(dst, 'pointerup', { x: to.x, y: to.y, pointer: true });
+uiEvent(dst, 'mouseup', { x: to.x, y: to.y });
+
+if (src.getAttribute('draggable') === 'true') {
+  try {
+    const dt = new DataTransfer();
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dst.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  } catch {}
+}
+await sleep(110);
+
+}
+
+/* ═══════════════════════ google docs engine ═══════════════════════ */
+const EDITOR_SEL = ['.kix-appview-editor', '.kix-appview', '#docs-editor', '.docs-editor-container'];
+
+function docEditor() {
+for (const s of EDITOR_SEL) {
+const el = document.querySelector(s);
+if (el) return el;
+}
+return null;
+}
+
+function docEventFrame() {
+const direct = document.querySelector('iframe.docs-texteventtarget-iframe');
+if (direct?.contentDocument?.body) return direct;
+for (const f of document.querySelectorAll('iframe')) {
+try {
+const b = f.contentDocument?.body;
+if (b && (b.isContentEditable || b.getAttribute('contenteditable') === 'true')) return f;
+} catch {}
+}
+return null;
+}
+
+const docBody = () => docEventFrame()?.contentDocument?.body || null;
+const editable = () => !!docEditor() && !!docBody();
+
+const docScroller = () =>
+document.querySelector('.kix-scrollable-container')
+|| document.querySelector('.kix-appview-editor')
+|| document.querySelector('.docs-editor-container')
+|| null;
+
+function docText() {
+const lines = [...document.querySelectorAll('.kix-lineview')];
+if (lines.length) {
+const joined = lines.map(l => clean(l.textContent)).join('\n').trim();
+if (joined) return joined;
+}
+
+const paras = [...document.querySelectorAll('.kix-paragraphview, .kix-wordhtmlgenerator-word-node')];
+if (paras.length) {
+  const joined = paras.map(p => clean(p.textContent)).join(' ').replace(/\s{2,}/g, ' ').trim();
+  if (joined) return joined;
+}
+
+const pick = [
+  () => document.querySelector('.kix-page-content-wrapper')?.textContent,
+  () => document.querySelector('.kix-page')?.textContent,
+  () => document.querySelector('.kix-appview-editor')?.textContent,
+  () => document.querySelector('.kix-appview')?.textContent,
+  () => document.querySelector('#docs-editor')?.textContent,
+  () => document.querySelector('.docs-editor-container')?.textContent,
+  () => document.querySelector('.kix-page-content-wrapper')?.innerText,
+  () => document.querySelector('.kix-appview-editor')?.innerText
+];
+let best = '';
+for (const get of pick) {
+  let v = '';
+  try { v = clean(get() || ''); } catch {}
+  v = v.trim();
+  if (v.length > best.length) best = v;
+}
+return best;
+
+}
+
+function docRawLen() {
+let n = 0;
+for (const l of document.querySelectorAll('.kix-lineview')) n += (l.textContent || '').length;
+return n;
+}
+
+function docBlanks() {
+const out = [];
+const lines = [...document.querySelectorAll('.kix-lineview')];
+lines.forEach((line, li) => {
+const raw = line.textContent || '';
+if (!/{2,}/.test(raw)) return;
+const re = /{2,}/g;
+let m;
+while ((m = re.exec(raw))) out.push({ line, li, start: m.index, len: m[0].length, raw });
+});
+return out;
+}
+
+function docLines() {
+return [...document.querySelectorAll('.kix-lineview')]
+.map(l => clean(l.textContent))
+.filter(t => t.trim());
+}
+
+async function docTextDeep() {
+const sc = docScroller();
+if (!sc) return docText();
+
+const seen = new Map();
+const harvest = () => {
+  const top = sc.scrollTop;
+  for (const l of document.querySelectorAll('.kix-lineview')) {
+    const r = l.getBoundingClientRect();
+    const y = Math.round(r.top + top);
+    if (!seen.has(y)) seen.set(y, clean(l.textContent));
+  }
+};
+
+harvest();
+const start = sc.scrollTop;
+const stepSize = Math.max(320, Math.floor(sc.clientHeight * 0.8));
+const max = sc.scrollHeight || 0;
+
+for (let y = 0; y < max; y += stepSize) {
+  if (cancelled) break;
+  sc.scrollTop = y;
+  await sleep(70);
+  harvest();
+}
+if (max) { sc.scrollTop = max; await sleep(90); harvest(); }
+sc.scrollTop = start;
+await sleep(70);
+
+if (!seen.size) return docText();
+return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+}
+
+async function docImages() {
+const ed = docEditor();
+if (!ed || !cfg.includeImages) return [];
+const out = [];
+
+for (const c of [...ed.querySelectorAll('canvas')]) {
+  if (out.length >= 3) break;
+  if (c.width >= 90 && c.height >= 90) {
     try {
-      const raw = gstore.get(POS_KEY, '');
-      if (!raw) return null;
-      const p = JSON.parse(raw);
-      return Number.isFinite(p?.left) && Number.isFinite(p?.top) ? p : null;
-    } catch { return null; }
-  })();
-
-  const savePos = () => {
-    if (!panel) return;
-    const l = parseFloat(panel.style.left);
-    const t = parseFloat(panel.style.top);
-    if (!Number.isFinite(l) || !Number.isFinite(t)) return;
-    pos = { left: l, top: t };
-    try { gstore.set(POS_KEY, JSON.stringify(pos)); } catch {}
-  };
-
-  /* ═══════════════════════ helpers ═══════════════════════ */
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
-  const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const flat = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const clean = s => String(s ?? '').replace(/\u200b/g, '');
-
-  async function waitFor(fn, ms = 1300, step = 55) {
-    const end = performance.now() + ms;
-    while (performance.now() < end) {
-      if (fn()) return true;
-      await sleep(step);
-    }
-    return !!fn();
-  }
-
-  const VIEW = (() => {
-    const cands = [];
-    try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow) cands.push(unsafeWindow); } catch {}
-    try { if (document.defaultView) cands.push(document.defaultView); } catch {}
-    for (const w of cands) {
-      try { new MouseEvent('vpptest', { view: w }); return w; } catch {}
-    }
-    return null;
-  })();
-
-  function uiEvent(target, type, { x = 0, y = 0, buttons = 0, pointer = false } = {}) {
-    if (!target) return null;
-    const Ctor = pointer && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
-    const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons };
-    if (pointer) { init.pointerId = 1; init.pointerType = 'mouse'; init.isPrimary = true; }
-    if (VIEW) init.view = VIEW;
-
-    let ev = null;
-    try {
-      ev = new Ctor(type, init);
-    } catch {
-      try {
-        delete init.view;
-        ev = new Ctor(type, init);
-      } catch {
-        try { ev = new MouseEvent(type.replace(/^pointer/, 'mouse'), { bubbles: true, cancelable: true, clientX: x, clientY: y }); } catch { return null; }
+      const url = c.toDataURL('image/jpeg', 0.6);
+      if (url && url.length < 1_500_000) {
+        out.push({ alt: 'picture in the document', mime: 'image/jpeg', data: url.split(',')[1] });
       }
-    }
-    try { target.dispatchEvent(ev); } catch {}
-    return ev;
-  }
-
-  const LUCIDE = {
-    sparkles: `<path d="m12 3 1.9 4.7 4.7 1.9-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9Z"/><path d="M19 15v4M21 17h-4M5 3v3M6.5 4.5h-3"/>`,
-    search: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`,
-    x: `<path d="M18 6 6 18M6 6l12 12"/>`,
-    check: `<path d="M20 6 9 17l-5-5"/>`,
-    settings: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>`,
-    shield: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>`,
-    alert: `<path d="m10.3 3.9-8.5 14.1A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>`,
-    square: `<rect x="4" y="4" width="16" height="16" rx="2.5"/>`,
-    refresh: `<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>`,
-    type: `<path d="M4 7V4h16v3M9 20h6M12 4v16"/>`,
-    send: `<path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z"/>`,
-    wand: `<path d="m15 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1Z"/><path d="M4 20 13 11M14 20l1-2 2-1-2-1-1-2-1 2-2 1 2 1Z"/>`,
-    doc: `<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v5h5M8 13h8M8 17h5"/>`,
-    chevron: `<path d="m6 9 6 6 6-6"/>`,
-    bold: `<path d="M6 4h7a4 4 0 0 1 0 8H6zM6 12h8a4 4 0 0 1 0 8H6z"/>`,
-    italic: `<path d="M19 4h-9M14 20H5M15 4 9 20"/>`,
-    underline: `<path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/>`,
-    marker: `<path d="m9 11-6 6v3h3l6-6M22 12l-4.5 4.5L13 12l4.5-4.5a2 2 0 0 1 2.8 0l1.7 1.7a2 2 0 0 1 0 2.8Z"/>`,
-    heading: `<path d="M6 4v16M18 4v16M6 12h12"/>`,
-    select: `<path d="M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4"/>`,
-    grip: `<circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/>`,
-    arrow: `<path d="M5 12h14M13 6l6 6-6 6"/>`,
-    play: `<path d="M6 4l14 8-14 8z"/>`,
-    clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
-    lock: `<rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`
-  };
-  const icon = (n, s = 15) =>
-    `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[n] || ''}</svg>`;
-
-  const TICK = `<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5 9.7 17.7 19.7 6.6"/></svg>`;
-  const LOGO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 14.6 9l6.4 2.6-6.4 2.6L12 20.6 9.4 14.2 3 11.6 9.4 9Z"/></svg>`;
-
-  /* ═══════════════════════ state ═══════════════════════ */
-  let host, root, panel, body, input, autoPill;
-  let running = false, cancelled = false, busy = false, busySince = 0;
-  let runSeq = 0, lastAutoPress = 0;
-  let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
-  let markRaf = 0, sig = '', lastImages = [], softNote = '', tinted = [], docLen = 0;
-  let glassLens = null, glassBusy = false;
-  const activeAborts = new Set();
-
-  const setBusy = v => { busy = !!v; busySince = v ? Date.now() : 0; };
-
-  function abortAll() {
-    for (const c of activeAborts) { try { c.abort(); } catch {} }
-    activeAborts.clear();
-  }
-
-  /* ═══════════════════════ styles ═══════════════════════ */
-  const CSS = `
-    .vpp-root { all: initial; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-      z-index: 2147483647; pointer-events: none; direction: ltr;
-      --ink:#f0f2f6; --dim:#a3aab8; --faint:#767d8c;
-      --ok:#6fe0a6; --warn:#f3bd6a; --bad:#f78b8b; --accent:#b6a4f8;
-      --line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.16);
-      --card:rgba(255,255,255,.055); --card-2:rgba(255,255,255,.10);
-      font-family: -apple-system, "SF Pro Text", ui-sans-serif, "Segoe UI", Inter, system-ui, sans-serif;
-      font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
-      -webkit-font-smoothing: antialiased; }
-    .vpp-root * { box-sizing: border-box; font-family: inherit; }
-    .vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
-
-    .vpp-root .wrap {
-      position: absolute; top: 18px; right: 18px; width: 424px;
-      max-height: min(84vh, 820px); display: flex; flex-direction: column;
-      border-radius: 22px; overflow: hidden; color: var(--ink);
-      background: linear-gradient(165deg, rgba(30,34,45,.80), rgba(13,15,22,.86));
-      -webkit-backdrop-filter: blur(22px) saturate(160%);
-      backdrop-filter: blur(22px) saturate(160%);
-      border: 1px solid var(--line-2);
-      box-shadow: 0 34px 80px -28px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.14);
-      z-index: 2147483000; pointer-events: auto !important;
-      animation: vppPopIn .22s cubic-bezier(.22,1,.36,1);
-    }
-    @keyframes vppPopIn { from { transform: translateY(-8px) scale(.985); } }
-
-    .vpp-root header, .vpp-root .scroll, .vpp-root footer { position: relative; z-index: 3; }
-
-    .vpp-root header { display: flex; align-items: center; gap: 11px; padding: 12px 12px 12px 14px;
-      cursor: grab; user-select: none; background: rgba(255,255,255,.045);
-      border-bottom: 1px solid var(--line); }
-    .vpp-root header.drag { cursor: grabbing; }
-    .vpp-root .mark { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
-      flex: 0 0 auto; background: #fff; color: #0d0f16; box-shadow: 0 2px 10px rgba(0,0,0,.45); }
-    .vpp-root .mark svg { width: 15px; height: 15px; }
-    .vpp-root .hd { flex: 1; min-width: 0; }
-    .vpp-root .hd b { display: block; font-size: 12.5px; font-weight: 660; letter-spacing: .1px; }
-    .vpp-root .hd span { display: block; font-size: 10.5px; color: var(--faint); }
-    .vpp-root .ico { background: var(--card); border: 1px solid var(--line); color: var(--dim);
-      cursor: pointer; padding: 6px; border-radius: 9px; display: grid; place-items: center;
-      transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s, color .14s; }
-    .vpp-root .ico:hover { background: var(--card-2); color: #fff; transform: rotate(22deg); }
-    .vpp-root .ico:active { transform: scale(.9); }
-
-    .vpp-root .scroll { overflow-y: auto; padding: 14px; flex: 1; scrollbar-width: thin;
-      scrollbar-color: var(--line-2) transparent; }
-    .vpp-root .scroll::-webkit-scrollbar { width: 8px; }
-    .vpp-root .scroll::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 8px; }
-
-    .vpp-root .meta { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 11px; }
-    .vpp-root .tag { font-size: 10px; padding: 3px 9px; border-radius: 999px; display: inline-flex;
-      align-items: center; gap: 4px; background: var(--card); border: 1px solid var(--line); color: var(--dim); }
-    .vpp-root .tag.live { color: #eef1f6; border-color: var(--line-2); background: var(--card-2); }
-    .vpp-root .tag.ok { color: var(--ok); border-color: rgba(111,224,166,.30); background: rgba(111,224,166,.10); }
-    .vpp-root .tag.warn { color: var(--warn); border-color: rgba(243,189,106,.30); background: rgba(243,189,106,.10); }
-    .vpp-root .tag svg { width: 11px; height: 11px; }
-
-    .vpp-root .summary { color: #d3d7e0; margin: 0 0 12px; }
-
-    .vpp-root .opts { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px;
-      background: var(--card); border: 1px solid var(--line); display: grid; gap: 8px; }
-    .vpp-root .opts b { font-size: 9.5px; letter-spacing: .75px; text-transform: uppercase; color: var(--dim);
-      display: flex; align-items: center; gap: 5px; }
-    .vpp-root .opts b svg { width: 11px; height: 11px; }
-
-    .vpp-root .step { position: relative; display: grid; grid-template-columns: 24px 1fr; gap: 10px;
-      padding: 10px; border-radius: 12px; margin-bottom: 7px;
-      background: var(--card); border: 1px solid var(--line);
-      animation: vppStepIn .2s cubic-bezier(.22,1,.36,1) backwards; }
-    @keyframes vppStepIn { from { opacity:0; transform: translateY(5px); } }
-    .vpp-root .step.bad { border-color: rgba(247,139,139,.32); background: rgba(247,139,139,.07); }
-    .vpp-root .step.blank { border-style: dashed; }
-
-    .vpp-root .step .n { position: relative; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
-      background: var(--card-2); color: #e6e9f0; font-size: 10.5px; font-weight: 700; margin-top: 1px;
-      transition: background .2s; }
-    .vpp-root .step .n b { font-weight: 700; transition: opacity .15s; }
-    .vpp-root .tick { width: 12px; height: 12px; position: absolute; inset: 0; margin: auto; opacity: 0; color: var(--ok); }
-    .vpp-root .tick path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
-      stroke-dasharray: 24; stroke-dashoffset: 24; }
-    .vpp-root .step.ok .n { background: rgba(111,224,166,.16); box-shadow: inset 0 0 0 1px rgba(111,224,166,.38); }
-    .vpp-root .step.ok .n b { opacity: 0; }
-    .vpp-root .step.ok .tick { opacity: 1; }
-    .vpp-root .step.ok .tick path { stroke-dashoffset: 0; transition: stroke-dashoffset .38s cubic-bezier(.65,0,.35,1) .04s; }
-
-    .vpp-root .act { font-weight: 700; font-size: 9.5px; letter-spacing: .75px; text-transform: uppercase;
-      color: #b8bece; display: inline-flex; align-items: center; gap: 4px; }
-    .vpp-root .act svg { width: 11px; height: 11px; }
-    .vpp-root .lbl { color: var(--ink); word-break: break-word; margin-top: 1px; }
-    .vpp-root .val { color: #d9dde6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
-      background: rgba(0,0,0,.34); border: 1px solid var(--line); border-radius: 7px;
-      padding: 5px 8px; margin-top: 5px; word-break: break-word; white-space: pre-wrap;
-      max-height: 90px; overflow: auto; }
-    .vpp-root .why { color: var(--dim); font-size: 11.5px; margin-top: 4px; }
-    .vpp-root .note-line { font-size: 11px; margin-top: 4px; display: flex; align-items: center; gap: 4px; }
-    .vpp-root .note-line.ok { color: var(--ok); }
-    .vpp-root .note-line.err { color: var(--bad); }
-    .vpp-root .note-line.skip { color: var(--warn); }
-    .vpp-root .note-line svg { width: 11px; height: 11px; flex: 0 0 auto; }
-
-    .vpp-root .box { margin: 11px 0 0; padding: 10px 12px; border-radius: 12px; font-size: 11.5px;
-      animation: vppStepIn .2s cubic-bezier(.22,1,.36,1); }
-    .vpp-root .box b { margin-bottom: 4px; display: flex; align-items: center; gap: 5px; }
-    .vpp-root .box svg { width: 12px; height: 12px; }
-    .vpp-root .box.warn { background: rgba(243,189,106,.09); border: 1px solid rgba(243,189,106,.26); color: #f6cc8c; }
-    .vpp-root .box.warn b { color: #ffd9a0; }
-    .vpp-root .box.bad { background: rgba(247,139,139,.09); border: 1px solid rgba(247,139,139,.28); color: #ffb9b9; }
-    .vpp-root .box.bad b { color: #ff9d9d; }
-    .vpp-root .box li { margin-left: 15px; }
-
-    .vpp-root .empty { text-align: center; padding: 28px 16px 20px; color: var(--faint); }
-    .vpp-root .orb { width: 52px; height: 52px; margin: 0 auto 13px; border-radius: 16px; display: grid; place-items: center;
-      background: var(--card); border: 1px solid var(--line-2); color: #dfe3eb;
-      animation: vppFloat 4.5s ease-in-out infinite; }
-    @keyframes vppFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
-    .vpp-root .empty p { margin: 0 0 4px; font-size: 12.5px; color: #ccd1dc; }
-    .vpp-root .empty small { font-size: 11px; color: var(--faint); }
-
-    .vpp-root .load { padding: 14px 4px; }
-    .vpp-root .load-top { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; font-size: 12px; color: #ccd1dc; }
-    .vpp-root .load-sub { font-size: 11px; color: var(--faint); margin: 0 0 12px 23px; min-height: 15px;
-      display: flex; align-items: center; gap: 4px; }
-    .vpp-root .load-sub svg { width: 11px; height: 11px; }
-    .vpp-root .spin { width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto;
-      border: 2px solid rgba(255,255,255,.18); border-top-color: var(--accent); animation: vppSp .7s linear infinite; }
-    @keyframes vppSp { to { transform: rotate(360deg); } }
-    .vpp-root .skel { position: relative; height: 10px; border-radius: 5px; margin-bottom: 8px;
-      background: var(--card); overflow: hidden; }
-    .vpp-root .skel::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%);
-      background: linear-gradient(90deg, transparent, rgba(255,255,255,.10), transparent);
-      animation: vppSweep 1.1s linear infinite; }
-    @keyframes vppSweep { to { transform: translateX(100%); } }
-
-    .vpp-root footer { border-top: 1px solid var(--line); padding: 10px; display: grid; gap: 8px;
-      background: rgba(255,255,255,.04); }
-    .vpp-root .row { display: flex; gap: 8px; }
-    .vpp-root .btn { position: relative; flex: 1; border: 0; border-radius: 11px; padding: 10px; font-size: 12px;
-      font-weight: 660; cursor: pointer; overflow: hidden; font-family: inherit; line-height: 1.2;
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s, box-shadow .14s; }
-    .vpp-root .btn svg { width: 13px; height: 13px; }
-    .vpp-root .btn::after { content: ''; position: absolute; inset: 0; border-radius: inherit;
-      background: radial-gradient(120px 60px at var(--mx,50%) var(--my,50%), rgba(255,255,255,.28), transparent 70%);
-      opacity: 0; transition: opacity .2s; pointer-events: none; }
-    .vpp-root .btn:hover:not(:disabled)::after { opacity: 1; }
-    .vpp-root .btn:hover:not(:disabled) { transform: translateY(-1px); }
-    .vpp-root .btn:active:not(:disabled) { transform: scale(.975); }
-    .vpp-root .btn.go { background: #fff; color: #0d0f16; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
-    .vpp-root .btn.go:hover:not(:disabled) { background: #e9ebef; box-shadow: 0 8px 22px rgba(0,0,0,.45); }
-    .vpp-root .btn.ghost { background: var(--card); color: #dde1e9; border: 1px solid var(--line); }
-    .vpp-root .btn.ghost:hover:not(:disabled) { background: var(--card-2); }
-    .vpp-root .btn.stop { background: rgba(247,139,139,.14); color: #ffb9b9; border: 1px solid rgba(247,139,139,.32); }
-    .vpp-root .btn:disabled { opacity: .34; cursor: not-allowed; }
-
-    .vpp-root .composer { display: flex; gap: 8px; }
-    .vpp-root textarea { flex: 1; resize: none; height: 36px; min-height: 36px; max-height: 110px;
-      background: rgba(0,0,0,.32); border: 1px solid var(--line); border-radius: 11px;
-      color: var(--ink); padding: 9px 11px; font-size: 12px; font-family: inherit; outline: none;
-      transition: border-color .14s, box-shadow .14s; }
-    .vpp-root textarea:focus { border-color: rgba(182,164,248,.55); box-shadow: 0 0 0 3px rgba(182,164,248,.12); }
-    .vpp-root textarea::placeholder { color: var(--faint); }
-    .vpp-root .send { width: 36px; flex: 0 0 auto; background: var(--card); border: 1px solid var(--line);
-      border-radius: 11px; color: #dde1e9; cursor: pointer; display: grid; place-items: center;
-      transition: .16s cubic-bezier(.34,1.56,.64,1); }
-    .vpp-root .send:hover:not(:disabled) { background: #fff; color: #0d0f16; transform: rotate(-8deg) scale(1.06); }
-    .vpp-root .send:disabled { opacity: .34; cursor: not-allowed; }
-
-    /* ── settings sheet ── */
-    .vpp-root .set { display: grid; gap: 13px; }
-    .vpp-root .tabs { position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
-      gap: 2px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.30);
-      border: 1px solid var(--line); --i: 0; }
-    .vpp-root .tabs::before { content: ''; position: absolute; top: 3px; bottom: 3px; left: 3px;
-      width: calc((100% - 6px) / 4); border-radius: 9px; background: var(--card-2);
-      box-shadow: 0 2px 10px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.14);
-      transform: translateX(calc(var(--i) * 100%));
-      transition: transform .34s cubic-bezier(.34,1.4,.64,1); }
-    .vpp-root .tab { position: relative; z-index: 1; border: 0; background: none; cursor: pointer;
-      font: 600 11px/1 inherit; color: var(--dim); padding: 9px 4px; border-radius: 9px;
-      transition: color .18s; }
-    .vpp-root .tab:hover { color: #e6e9f0; }
-    .vpp-root .tab.on { color: #fff; }
-
-    .vpp-root .sec { display: grid; gap: 12px; animation: vppSecIn .26s cubic-bezier(.22,1,.36,1); }
-    @keyframes vppSecIn { from { opacity: 0; transform: translateY(7px); } }
-
-    .vpp-root label.f { display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-      font-size: 9.5px; color: var(--dim); font-weight: 700; letter-spacing: .75px; text-transform: uppercase; }
-    .vpp-root label.f .num { font-size: 10px; color: var(--accent); letter-spacing: 0;
-      font-variant-numeric: tabular-nums; text-transform: none; }
-    .vpp-root input[type=text], .vpp-root input[type=password] {
-      background: rgba(0,0,0,.32); border: 1px solid var(--line); border-radius: 10px;
-      color: var(--ink); padding: 9px 11px; font-size: 12px; outline: none; width: 100%;
-      font-family: inherit; transition: border-color .14s, box-shadow .14s; }
-    .vpp-root input:focus { border-color: rgba(182,164,248,.55); box-shadow: 0 0 0 3px rgba(182,164,248,.12); }
-
-    .vpp-root .lockrow { display: flex; align-items: center; gap: 8px; padding: 9px 11px;
-      border-radius: 10px; border: 1px dashed var(--line-2); background: rgba(0,0,0,.22);
-      color: #ccd1dc; font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .vpp-root .lockrow svg { width: 12px; height: 12px; color: var(--accent); flex: 0 0 auto; }
-
-    .vpp-root input[type=range] { width: 100%; appearance: none; -webkit-appearance: none;
-      height: 22px; background: none; cursor: pointer; }
-    .vpp-root input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px;
-      background: linear-gradient(90deg, var(--accent) var(--p,0%), rgba(255,255,255,.13) var(--p,0%)); }
-    .vpp-root input[type=range]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none;
-      width: 15px; height: 15px; margin-top: -5.5px; border-radius: 50%; background: #fff;
-      border: 0; box-shadow: 0 2px 8px rgba(0,0,0,.55);
-      transition: transform .16s cubic-bezier(.34,1.56,.64,1); }
-    .vpp-root input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.18); }
-    .vpp-root input[type=range]:active::-webkit-slider-thumb { transform: scale(.94); }
-    .vpp-root input[type=range]::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255,255,255,.13); }
-    .vpp-root input[type=range]::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--accent); }
-    .vpp-root input[type=range]::-moz-range-thumb { width: 15px; height: 15px; border: 0; border-radius: 50%;
-      background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.55); }
-
-    .vpp-root .chk { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #dde1e9;
-      cursor: pointer; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent;
-      transition: background .14s, border-color .14s; }
-    .vpp-root .chk:hover { background: var(--card); border-color: var(--line); }
-    .vpp-root .chk input { appearance: none; -webkit-appearance: none; width: 17px; height: 17px;
-      flex: 0 0 auto; border-radius: 5px; border: 1.5px solid var(--line-2); background: rgba(0,0,0,.35);
-      cursor: pointer; position: relative; transition: background .16s, border-color .16s; }
-    .vpp-root .chk input::after { content: ''; position: absolute; left: 4.5px; top: 1.5px; width: 5px; height: 9px;
-      border-right: 2px solid #0d0f16; border-bottom: 2px solid #0d0f16; transform: rotate(42deg) scale(.5);
-      opacity: 0; transition: opacity .16s, transform .2s cubic-bezier(.34,1.56,.64,1); }
-    .vpp-root .chk input:checked { background: #fff; border-color: #fff; }
-    .vpp-root .chk input:checked::after { opacity: 1; transform: rotate(42deg) scale(1); }
-
-    .vpp-root .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .vpp-root .seg button { display: grid; gap: 7px; justify-items: center; padding: 12px 8px;
-      border-radius: 12px; border: 1px solid var(--line); background: var(--card);
-      color: var(--dim); font: 600 11px/1 inherit; cursor: pointer;
-      transition: border-color .16s, background .16s, color .16s, transform .16s; }
-    .vpp-root .seg button:hover { transform: translateY(-1px); color: #fff; }
-    .vpp-root .seg button.on { border-color: rgba(182,164,248,.6); background: rgba(182,164,248,.13); color: #fff; }
-    .vpp-root .seg .sw { width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--line-2); }
-    .vpp-root .seg .sw.glass { background: linear-gradient(140deg, rgba(90,110,150,.55), rgba(20,24,34,.6));
-      box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
-    .vpp-root .seg .sw.dark { background: #0f1116; box-shadow: inset 0 0 0 1px #262a34; }
-
-    .vpp-root .hint { font-size: 10.5px; color: var(--faint); line-height: 1.55; }
-    .vpp-root .hint a { color: #ccd1dc; }
-
-    /* ── dark theme ── */
-    .vpp-root.dark .wrap { background: #101218; -webkit-backdrop-filter: none; backdrop-filter: none;
-      border-color: #23262f; box-shadow: 0 26px 64px -26px rgba(0,0,0,.95); }
-    .vpp-root.dark header { background: #15171e; }
-    .vpp-root.dark footer { background: #14161c; }
-    .vpp-root.dark .step, .vpp-root.dark .opts, .vpp-root.dark .orb,
-    .vpp-root.dark .btn.ghost, .vpp-root.dark .send, .vpp-root.dark .ico, .vpp-root.dark .seg button,
-    .vpp-root.dark .tag, .vpp-root.dark .skel { background: #191c24; border-color: #262a34; }
-    .vpp-root.dark .val, .vpp-root.dark textarea, .vpp-root.dark input[type=text],
-    .vpp-root.dark input[type=password], .vpp-root.dark .tabs, .vpp-root.dark .lockrow { background: #0c0e13; }
-    .vpp-root.dark .btn.go { box-shadow: none; }
-
-    /* ── no motion ── */
-    .vpp-root.no-motion *, .vpp-root.no-motion *::before, .vpp-root.no-motion *::after {
-      animation: none !important; transition: none !important; }
-
-    .vpp-root .mk { position: fixed; pointer-events: none; border-radius: 8px;
-      border: 1.5px solid rgba(255,255,255,.95); background: rgba(182,164,248,.16);
-      box-shadow: 0 0 0 2px rgba(0,0,0,.6);
-      animation: vppMkIn .16s cubic-bezier(.22,1,.36,1) backwards; z-index: 2147483646; }
-    @keyframes vppMkIn { from { opacity:0; transform: scale(.94); } }
-    .vpp-root .mk span { position: absolute; top: -9px; left: -9px; width: 19px; height: 19px; border-radius: 6px;
-      background: #fff; color: #0d0f16; font: 700 10px/19px -apple-system, system-ui; text-align: center;
-      box-shadow: 0 2px 8px rgba(0,0,0,.6); }
-    .vpp-root .mk.bad { border-color: var(--bad); background: rgba(247,139,139,.16); }
-    .vpp-root .mk.bad span { background: var(--bad); }
-    .vpp-root .mk.done { border-color: var(--ok); background: rgba(111,224,166,.16); }
-    .vpp-root .mk.done span { background: var(--ok); }
-
-    /* ── corner spinner: spinner only, no box ── */
-    .vpp-root .auto { position: fixed; right: 24px; bottom: 24px; display: flex;
-      align-items: center; justify-content: center; z-index: 2147483647; pointer-events: none;
-      background: none; border: 0; box-shadow: none; padding: 0; }
-    .vpp-root .auto .spin { width: 20px; height: 20px; border-width: 2.5px;
-      border-color: rgba(255,255,255,.24); border-top-color: #fff;
-      filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
-
-    @media (prefers-reduced-motion: reduce) {
-      .vpp-root .wrap, .vpp-root .step, .vpp-root .box, .vpp-root .mk, .vpp-root .skel::after,
-      .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
-    }
-  `;
-
-  /* ═══════════════════════ glass ═══════════════════════ */
-  const GLASS_CDN = 'https://cdn.jsdelivr.net/gh/naughtyduk/liquidGL@main/package/liquidGL.js';
-  let glPromise = null;
-
-  const glassReady = () => typeof window.liquidGL === 'function';
-
-  function glassByScript() {
-    return new Promise((res, rej) => {
-      if (glassReady()) return res(window.liquidGL);
-      const s = document.createElement('script');
-      s.src = asURL(GLASS_CDN);
-      s.async = true;
-      s.onload = () => glassReady() ? res(window.liquidGL) : rej(new Error('no global'));
-      s.onerror = () => rej(new Error('script blocked'));
-      (document.head || document.documentElement).appendChild(s);
-      setTimeout(() => rej(new Error('script timeout')), 7000);
-    });
-  }
-
-  async function glassByEval() {
-    const r = await fetch(GLASS_CDN, { credentials: 'omit' });
-    if (!r.ok) throw new Error('glass ' + r.status);
-    let src = await r.text();
-    src = src.replace(/^\s*export\s+default\s+[A-Za-z_$][\w$]*\s*;?\s*$/m, '');
-    eval(asScript(src + '\n//# sourceURL=liquidgl.js'));
-    if (!glassReady()) throw new Error('no global after eval');
-    return window.liquidGL;
-  }
-
-  function loadGlass() {
-    if (glassReady()) return Promise.resolve(window.liquidGL);
-    if (glPromise) return glPromise;
-    glPromise = glassByScript().catch(() => glassByEval()).catch(() => null);
-    return glPromise;
-  }
-
-  async function ensureGlass() {
-    if (glassLens || glassBusy || !panel || cfg.theme !== 'glass') return;
-    glassBusy = true;
-    try {
-      const lib = await loadGlass();
-      if (typeof lib !== 'function' || glassLens || !panel || cfg.theme !== 'glass') return;
-      const lens = lib({
-        engine: 'auto', snapshot: 'body', target: '.vpp-glass',
-        zIndex: 2147483000, resolution: 1.6,
-        refraction: 0.052, aberration: 0.06,
-        bevelDepth: 0.15, bevelWidth: 0.085,
-        frost: 3, tint: 'rgba(9,11,18,0.44)',
-        shadow: true, specular: true, reveal: 'none', magnify: 1
-      });
-      if (!lens) return;
-      glassLens = lens;
-      panel.classList.add('gl');
-      setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 240);
-    } catch {
-      glassLens = null;
-    } finally {
-      glassBusy = false;
-    }
-  }
-
-  function dropGlass() {
-    if (!glassLens) return;
-    try { glassLens.destroy?.(); } catch {}
-    glassLens = null;
-    try { panel?.classList.remove('gl'); } catch {}
-  }
-
-  function applyTheme() {
-    if (!host) return;
-    host.classList.toggle('dark', cfg.theme === 'dark');
-    host.classList.toggle('no-motion', !cfg.motion);
-    if (cfg.theme === 'glass') setTimeout(ensureGlass, 60);
-    else dropGlass();
-  }
-
-  /* ═══════════════════════ placement ═══════════════════════ */
-  function placePanel() {
-    if (!panel || panel.style.display === 'none') return;
-    const w = panel.offsetWidth || 424;
-    const h = panel.offsetHeight || 420;
-    const maxL = Math.max(6, innerWidth - w - 6);
-    const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
-
-    let l = pos ? pos.left : innerWidth - w - 18;
-    let t = pos ? pos.top : 18;
-
-    l = Math.min(Math.max(6, l), maxL);
-    t = Math.min(Math.max(6, t), maxT);
-
-    panel.style.right = 'auto';
-    panel.style.left = l + 'px';
-    panel.style.top = t + 'px';
-    pos = { left: l, top: t };
-  }
-
-  function reveal() {
-    if (!panel) return;
-    panel.style.display = 'flex';
-    requestAnimationFrame(placePanel);
-  }
-
-  /* ═══════════════════════ dom utils ═══════════════════════ */
-  const visible = el => {
-    if (!el || !el.isConnected) return false;
-    const r = el.getBoundingClientRect();
-    if (r.width < 3 || r.height < 3) return false;
-    const s = getComputedStyle(el);
-    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
-  };
-
-  const labelFor = el => {
-    const a = el.getAttribute('aria-label'); if (a) return a.trim();
-    const by = el.getAttribute('aria-labelledby');
-    if (by) {
-      const t = by.split(/\s+/).map(i => document.getElementById(i)?.textContent || '').join(' ').trim();
-      if (t) return t;
-    }
-    if (el.labels?.length) return el.labels[0].textContent.trim();
-    const w = el.closest('label'); if (w) return w.textContent.trim();
-    return '';
-  };
-
-  function optionText(el) {
-    if (!el) return '';
-    const own = (el.innerText || '').trim();
-    if (own) return own.replace(/\s+/g, ' ');
-    const aria = (el.getAttribute('aria-label') || '').trim();
-    if (aria) return aria;
-    const wrap = el.closest('label, li, [role=radio], [role=checkbox], [role=option], .freebirdFormviewerViewItemsRadioOptionContainer, .docssharedWizToggleLabeledContainer');
-    return (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
-  }
-
-  const SEL = [
-    'input:not([type=hidden]):not([type=submit]):not([type=reset])', 'textarea', 'select', 'button',
-    '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=combobox]',
-    '[role=textbox]', '[role=menuitem]', '[role=tab]', '[role=listbox]', '[draggable=true]',
-    '[contenteditable=true]', '[contenteditable=""]'
-  ].join(',');
-
-  const isChoiceEl = el => !!el && (
-    el.type === 'checkbox' || el.type === 'radio' ||
-    ['checkbox', 'radio'].includes(el.getAttribute?.('role'))
-  );
-
-  function describe(el, n) {
-    const o = [`[${n}]`, el.tagName.toLowerCase()];
-    const t = el.getAttribute('type'); if (t) o.push(`type=${t}`);
-    const r = el.getAttribute('role'); if (r) o.push(`role=${r}`);
-    const nm = el.getAttribute('name'); if (nm) o.push(`name=${nm}`);
-    if (el.getAttribute('draggable') === 'true') o.push('draggable');
-    const l = labelFor(el); if (l) o.push(`label="${cut(l.replace(/\s+/g, ' '), 80)}"`);
-
-    if (isChoiceEl(el)) {
-      const ot = optionText(el);
-      if (ot && norm(ot) !== norm(l)) o.push(`option="${cut(ot, 110)}"`);
-    }
-
-    const p = el.getAttribute('placeholder'); if (p) o.push(`placeholder="${cut(p, 60)}"`);
-    if (el.required || el.getAttribute('aria-required') === 'true') o.push('required');
-    if (el.tagName === 'SELECT') {
-      const ops = [...el.options].slice(0, 14).map(x => x.text.trim()).filter(Boolean);
-      o.push(`options=[${ops.join(' | ')}]`);
-    }
-    if (el.tagName === 'A') o.push(`href="${cut(el.getAttribute('href') || '', 70)}"`);
-    if (el.tagName === 'BUTTON' || r === 'button') {
-      const txt = (el.innerText || '').trim();
-      if (txt) o.push(`text="${cut(txt.replace(/\s+/g, ' '), 60)}"`);
-    }
-    const on = isOn(el);
-    if (on !== null) o.push(on ? 'CHECKED' : 'unchecked');
-    else if (el.type === 'password') o.push(el.value ? 'value="••••"' : 'empty');
-    else if (el.value) o.push(`value="${cut(el.value, 100)}"`);
-    else if (el.isContentEditable && el.innerText.trim()) o.push(`text="${cut(el.innerText.trim(), 90)}"`);
-    if ((el.value || el.innerText || '').includes('__')) o.push('HAS_GAP');
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') o.push('disabled');
-    return o.join(' ');
-  }
-
-  function isOn(el) {
-    if (!el) return null;
-    if (el.type === 'checkbox' || el.type === 'radio') return !!el.checked;
-    for (const a of ['aria-checked', 'aria-pressed', 'aria-selected']) {
-      const v = el.getAttribute(a);
-      if (v === 'true' || v === 'false') return v === 'true';
-    }
-    const cls = typeof el.className === 'string' ? el.className : '';
-    if (/isChecked|isSelected|is-selected|checked|selected|chosen/i.test(cls)) return true;
-    return null;
-  }
-
-  function toggleHost(el) {
-    const lab = el.closest?.('label');
-    if (lab) return lab;
-    const role = el.getAttribute('role');
-    if (role === 'checkbox' || role === 'radio') {
-      return el.closest('[role=checkbox], [role=radio], .docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, li') || el;
-    }
-    return el;
-  }
-
-  function questionFor(el) {
-    if (!el) return '';
-    const lab = labelFor(el);
-    if (lab && !/^(your answer|answer|text|entry|response|type here)$/i.test(lab.trim())) return lab;
-    const fs = el.closest('fieldset');
-    const lg = fs?.querySelector('legend');
-    if (lg?.innerText?.trim()) return lg.innerText.trim();
-    let node = el.parentElement, hops = 0;
-    while (node && hops++ < 4) {
-      const h = node.querySelector?.('h1,h2,h3,h4,h5,h6,legend,[role=heading],.question,.prompt,.label,.title');
-      if (h && !h.contains(el) && (h.innerText || '').trim()) return h.innerText.trim();
-      node = node.parentElement;
-    }
-    return '';
-  }
-
-  function overlapScore(a, b) {
-    const x = clean(a).toLowerCase(), y = clean(b).toLowerCase();
-    let p = 0;
-    while (p < x.length && p < y.length && x[p] === y[p]) p++;
-    let s = 0;
-    while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
-    return p + s;
-  }
-
-  function deltaOf(value, line) {
-    const x = clean(value).toLowerCase(), y = clean(line).toLowerCase();
-    let p = 0;
-    while (p < x.length && p < y.length && x[p] === y[p]) p++;
-    let s = 0;
-    while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
-    return value.slice(p, value.length - s).trim();
-  }
-
-  async function fillRunInEditable(el, value, hint) {
-    const text = el.textContent || '';
-    const runs = [...text.matchAll(/_{2,}/g)];
-    if (!runs.length) return false;
-    let run = runs[0];
-    const h = norm(hint || '');
-    if (h) {
-      const hit = runs.find(m => norm(text).includes(h));
-      if (hit) run = hit;
-    }
-    el.focus();
-    el.textContent = text.slice(0, run.index) + value + text.slice(run.index + run[0].length);
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-    return true;
-  }
-
-  /* ═══════════════════════ images ═══════════════════════ */
-  const blobToB64 = b => new Promise(res => {
-    const fr = new FileReader();
-    fr.onload = () => res(String(fr.result).split(',')[1] || null);
-    fr.onerror = () => res(null);
-    fr.readAsDataURL(b);
-  });
-
-  async function fetchAsImage(src) {
-    if (!src || !/^https?:|^data:/.test(src)) return null;
-    try {
-      if (src.startsWith('data:')) {
-        const m = /^data:([^;]+);base64,(.+)$/.exec(src);
-        return m ? { mime: m[1], data: m[2] } : null;
-      }
-      const r = await fetch(src, { credentials: 'include', mode: 'cors' });
-      if (!r.ok) return null;
-      const b = await r.blob();
-      if (b.size > 1_600_000 || !/^image\//.test(b.type)) return null;
-      const data = await blobToB64(b);
-      return data ? { mime: b.type, data } : null;
-    } catch { return null; }
-  }
-
-  async function collectImages(scope, max = 3) {
-    if (!cfg.includeImages || !scope) return [];
-    const imgs = [...scope.querySelectorAll('img')]
-      .filter(i => !host?.contains(i) && !/\.svg(\?|$)/i.test(i.getAttribute('src') || ''))
-      .slice(0, max);
-
-    const out = [];
-    for (const img of imgs) {
-      if (!(img.currentSrc || img.src) || img.naturalWidth < 60) {
-        try { img.scrollIntoView({ block: 'center' }); } catch {}
-        await sleep(220);
-      }
-      if (visible(img) && img.naturalWidth >= 48) {
-        const rec = { alt: (img.alt || '').trim(), data: null, mime: null };
-        const got = await fetchAsImage(img.currentSrc || img.src);
-        if (got) { rec.mime = got.mime; rec.data = got.data; }
-        if (rec.alt || rec.data) out.push(rec);
-      }
-    }
-    return out;
-  }
-
-  /* ═══════════════════════ input primitives ═══════════════════════ */
-  async function typeIntoInput(el, text) {
-    el.focus();
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
-
-    const slow = cfg.typeSpeed > 20;
-    const chunk = slow ? 1 : Math.max(6, Math.ceil(text.length / 25));
-
-    let acc = '';
-    set.call(el, '');
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-
-    for (let i = 0; i < text.length; i += chunk) {
-      const piece = text.slice(i, i + chunk);
-      acc += piece;
-      set.call(el, acc);
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: piece, inputType: 'insertText' }));
-      await sleep(slow ? cfg.typeSpeed : 2);
-    }
-
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    el.dispatchEvent(new Event('blur', { bubbles: true }));
-  }
-
-  async function insertEditable(el, text, atEnd, replace) {
-    el.focus();
-    const sel = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    if (!replace) {
-      if (atEnd) range.collapse(false); else range.collapse(true);
-    }
-    sel.removeAllRanges(); sel.addRange(range);
-    let ok = false;
-    try { ok = document.execCommand('insertText', false, text); } catch {}
-    if (!ok || !norm(el.innerText).includes(norm(cut(text, 24)))) {
-      el.textContent = replace ? text
-        : atEnd ? (el.textContent || '') + text
-        : text + (el.textContent || '');
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
-    }
-  }
-
-  function setNative(el, value) {
-    if (!el) return;
-    el.focus?.();
-    if (el.isContentEditable) {
-      el.textContent = value;
-    } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const set = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-      if (set) set.call(el, value); else el.value = value;
-    } else {
-      el.value = value;
-      el.textContent = value;
-    }
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    el.dispatchEvent(new Event('blur', { bubbles: true }));
-  }
-
-  async function tap(el) {
-    if (!el) return false;
-    try { el.scrollIntoView({ block: 'center' }); } catch {}
-    await sleep(70);
-    const r = el.getBoundingClientRect();
-
-    if (r.width < 1 || r.height < 1) {
-      try { el.click(); } catch {}
-      await sleep(70);
-      return true;
-    }
-
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
-
-    let target = el;
-    try {
-      const under = document.elementFromPoint(x, y);
-      if (under && (el.contains(under) || under.contains(el))) target = under;
     } catch {}
-
-    uiEvent(target, 'pointerover', { x, y, pointer: true });
-    uiEvent(target, 'mouseover', { x, y });
-    uiEvent(target, 'pointermove', { x, y, pointer: true });
-    uiEvent(target, 'mousemove', { x, y });
-    await sleep(20);
-
-    uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
-    uiEvent(target, 'mousedown', { x, y, buttons: 1 });
-    await sleep(26);
-    uiEvent(target, 'pointerup', { x, y, pointer: true });
-    uiEvent(target, 'mouseup', { x, y });
-    uiEvent(target, 'click', { x, y });
-    await sleep(70);
-    return true;
   }
+}
 
-  async function setChecked(el, want) {
-    want = !!want;
-    const hostEl = toggleHost(el);
-    for (let round = 0; round < 3; round++) {
-      const cur = isOn(el);
-      if (cur === want) return true;
-      await tap(hostEl);
-      await waitFor(() => isOn(el) !== null, 500, 45);
-      const now = isOn(el);
-      if (now === want) return true;
-      if (now === null) return true;
-      if (hostEl !== el) {
-        await tap(el);
-        await waitFor(() => isOn(el) === want, 400, 45);
-        if (isOn(el) === want) return true;
+if (out.length < 3) {
+  for (const el of [...ed.querySelectorAll('.kix-image, [class*="image"], [style*="background-image"]')].slice(0, 14)) {
+    if (out.length >= 3) break;
+    const bg = getComputedStyle(el).backgroundImage || '';
+    const m = /url\(["']?(.+?)["']?\)/.exec(bg);
+    if (m) {
+      const got = await fetchAsImage(m[1]);
+      if (got) out.push({ alt: 'picture in the document', mime: got.mime, data: got.data });
+    }
+  }
+}
+
+if (out.length < 3) {
+  for (const f of await collectImages(ed, 3 - out.length)) out.push(f);
+}
+
+return out.slice(0, 3);
+
+}
+
+function docTarget() {
+const ed = docEditor();
+if (!ed) return null;
+return ed.querySelector?.('.kix-page-content-wrapper') || ed.querySelector?.('.kix-page') || ed;
+}
+
+function toolbarBtn(label) {
+const want = norm(label);
+const cands = [...document.querySelectorAll(
+'#docs-toolbar [role=button], .docs-titlebar [role=button], [role=button][aria-label], [role=button][data-tooltip], button[aria-label]'
+)];
+for (const b of cands) {
+if (!visible(b) || host?.contains(b)) continue;
+const keys = [b.getAttribute('aria-label'), b.getAttribute('data-tooltip'), b.getAttribute('title')]
+.filter(Boolean).map(norm);
+if (keys.some(k => k === want || k.startsWith(want))) return b;
+}
+return null;
+}
+
+function menuItem(re) {
+const items = [...document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=option]')].filter(visible);
+return items.find(i => re.test(((i.innerText || i.getAttribute('aria-label') || '') + '').trim())) || null;
+}
+
+function keyOn(el, key, code, keyCode, ctrl, shift) {
+for (const type of ['keydown', 'keyup']) {
+el.dispatchEvent(new KeyboardEvent(type, {
+key, code, keyCode, which: keyCode,
+ctrlKey: !!ctrl, shiftKey: !!shift, bubbles: true, cancelable: true
+}));
+}
+}
+
+function docClickAt(x, y) {
+let target = null;
+try { target = document.elementFromPoint(x, y); } catch {}
+if (!target || host?.contains(target)) target = docTarget();
+if (!target) return null;
+uiEvent(target, 'pointerover', { x, y, pointer: true });
+uiEvent(target, 'pointermove', { x, y, pointer: true });
+uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
+uiEvent(target, 'mousedown', { x, y, buttons: 1 });
+uiEvent(target, 'pointerup', { x, y, pointer: true });
+uiEvent(target, 'mouseup', { x, y });
+uiEvent(target, 'click', { x, y });
+return target;
+}
+
+function setProxyCaret(fb) {
+try {
+const d = fb.ownerDocument;
+const sel = d.getSelection();
+const range = d.createRange();
+range.selectNodeContents(fb);
+range.collapse(false);
+sel.removeAllRanges();
+sel.addRange(range);
+} catch {}
+}
+
+function proxyFocused(frame, fb) {
+try {
+const d = frame.contentDocument;
+return d.activeElement === fb || fb.contains(d.activeElement);
+} catch { return false; }
+}
+
+async function focusEditor(atEnd, anchor) {
+const frame = docEventFrame();
+if (!frame) throw new Error('Editor event target missing — click into the document once');
+const fb = frame.contentDocument.body;
+
+const aim = () => {
+  let el = anchor;
+  if (!el) {
+    const lines = document.querySelectorAll('.kix-lineview');
+    const pages = document.querySelectorAll('.kix-page');
+    el = lines.length ? (atEnd ? lines[lines.length - 1] : lines[0])
+      : pages.length ? (atEnd ? pages[pages.length - 1] : pages[0])
+      : docTarget();
+  }
+  if (!el) return;
+  try { el.scrollIntoView({ block: 'center' }); } catch {}
+  const r = el.getBoundingClientRect();
+  docClickAt(r.left + Math.min(Math.max(r.width - 6, 8), 14), r.top + Math.max(4, r.height / 2));
+};
+
+aim();
+await sleep(60);
+
+for (let i = 0; i < 3; i++) {
+  try { frame.focus(); } catch {}
+  try { frame.contentWindow.focus(); } catch {}
+  try { fb.focus(); } catch {}
+  await sleep(40);
+  if (proxyFocused(frame, fb)) break;
+  aim();
+  await sleep(60);
+}
+
+setProxyCaret(fb);
+if (atEnd) { keyOn(fb, 'End', 'End', 35, true); await sleep(100); }
+return fb;
+
+}
+
+async function typeKeys(fb, text) {
+for (let i = 0; i < text.length; i++) {
+if (cancelled) return;
+const ch = text[i];
+if (ch === '\n') {
+for (const t of ['keydown', 'keyup']) {
+fb.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+}
+await sleep(5);
+} else {
+const code = ch.charCodeAt(0);
+const init = { key: ch, keyCode: code, which: code, charCode: code, bubbles: true, cancelable: true };
+fb.dispatchEvent(new KeyboardEvent('keydown', init));
+fb.dispatchEvent(new KeyboardEvent('keypress', init));
+fb.dispatchEvent(new KeyboardEvent('keyup', init));
+if (i % 4 === 3) await sleep(1);
+}
+}
+}
+
+async function docsInsert(text, atEnd) {
+if (!text) return true;
+if (!editable()) throw new Error('Document is read-only — open it in editing mode');
+
+const frame = docEventFrame();
+if (!frame) throw new Error('Editor event target missing — click into the document once');
+
+const want = flat(text).slice(0, 20);
+const beforeLen = docRawLen();
+const landed = () => {
+  if (docRawLen() !== beforeLen) return true;
+  return want ? flat(docText()).includes(want) : false;
+};
+
+let fb = await focusEditor(atEnd);
+
+const refocus = async () => {
+  const body = frame.contentDocument.body;
+  if (proxyFocused(frame, body)) { setProxyCaret(body); return body; }
+  return focusEditor(atEnd);
+};
+
+const attempt = async (fn, ms) => {
+  try { await fn(); } catch { return false; }
+  return waitFor(landed, ms, 35);
+};
+
+if (await attempt(() => {
+  fb.dispatchEvent(new InputEvent('beforeinput', {
+    bubbles: true, cancelable: true, inputType: 'insertText', data: text
+  }));
+}, 420)) return true;
+
+if (await attempt(async () => {
+  fb = await refocus();
+  fb.ownerDocument.execCommand('insertText', false, text);
+}, 420)) return true;
+
+if (await attempt(async () => { fb = await refocus(); await typeKeys(fb, text); }, 1800)) return true;
+
+if (await attempt(() => {
+  const dt = new DataTransfer();
+  dt.setData('text/plain', text);
+  fb.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+}, 600)) return true;
+
+const lines = String(text).split('\n');
+for (let i = 0; i < lines.length; i++) {
+  if (cancelled) break;
+  if (lines[i]) {
+    fb = await refocus();
+    let done = false;
+    try { done = fb.ownerDocument.execCommand('insertText', false, lines[i]); } catch {}
+    if (!done) await typeKeys(fb, lines[i]);
+    await sleep(16);
+  }
+  if (i < lines.length - 1) {
+    fb.dispatchEvent(new InputEvent('beforeinput', {
+      bubbles: true, cancelable: true, inputType: 'insertParagraph', data: null
+    }));
+    await sleep(22);
+  }
+}
+return waitFor(landed, 900, 35);
+
+}
+
+async function docReplaceBlank(id, value, hint) {
+if (!value) return false;
+if (!editable()) throw new Error('Document is read-only — open it in editing mode');
+
+const blanks = docBlanks();
+if (!blanks.length) return false;
+
+const want = Number(String(id || '').replace(/\D+/g, '')) - 1;
+const h = norm(hint || '');
+let pick = h.length >= 8 ? blanks.find(b => norm(b.raw).includes(h)) || null : null;
+if (!pick && Number.isFinite(want) && want >= 0) pick = blanks[want] || null;
+if (!pick) pick = blanks[0];
+
+const frame = docEventFrame();
+if (!frame) throw new Error('Editor event target missing — click into the document once');
+
+const fb = await focusEditor(false, pick.line);
+
+const r = pick.line.getBoundingClientRect();
+const rawLen = Math.max(1, (pick.line.textContent || '').length);
+const cx = r.left + Math.min(r.width - 3, Math.max(3, ((pick.start + pick.len / 2) / rawLen) * r.width));
+docClickAt(cx, r.top + r.height / 2);
+await sleep(70);
+
+const selText = () => String(frame.contentDocument.getSelection?.() || '').replace(/\u200b/g, '').trim();
+
+for (let i = 0; i < pick.len; i++) {
+  keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
+  if (i % 10 === 9) await sleep(3);
+}
+await sleep(60);
+
+let selected = selText();
+
+if (!/^_{2,}$/.test(selected)) {
+  keyOn(fb, 'Home', 'Home', 36, false, false);
+  await sleep(60);
+  for (let i = 0; i < pick.start; i++) {
+    keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
+    if (i % 14 === 13) await sleep(3);
+  }
+  await sleep(50);
+  for (let i = 0; i < pick.len; i++) {
+    keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
+    if (i % 10 === 9) await sleep(3);
+  }
+  await sleep(60);
+  selected = selText();
+}
+
+if (!/^_{2,}$/.test(selected)) {
+  for (let i = 0; i < pick.len; i++) {
+    keyOn(fb, 'Delete', 'Delete', 46, false, false);
+    if (i % 10 === 9) await sleep(3);
+  }
+  await sleep(60);
+}
+
+const probe = flat(value).slice(0, 16);
+const beforeLen = docRawLen();
+const landed = () => docRawLen() !== beforeLen || (probe ? flat(docText()).includes(probe) : false);
+
+try { fb.focus(); } catch {}
+fb.dispatchEvent(new InputEvent('beforeinput', {
+  bubbles: true, cancelable: true, inputType: 'insertText', data: value
+}));
+if (await waitFor(landed, 700, 35)) return true;
+
+try { fb.ownerDocument.execCommand('insertText', false, value); } catch {}
+if (await waitFor(landed, 500, 35)) return true;
+
+await typeKeys(fb, value);
+return waitFor(landed, 700, 35);
+
+}
+
+/* ═══════════════════════ plan repair ═══════════════════════ */
+function reconcileDocBlanks() {
+if (adapter.id !== 'docs') return;
+const blanks = docBlanks();
+if (!blanks.length) return;
+const lines = docLines();
+if (!lines.length) return;
+
+const gapIds = new Map();
+blanks.forEach((b, i) => {
+  const t = clean(b.line.textContent);
+  if (!gapIds.has(t)) gapIds.set(t, []);
+  gapIds.get(t).push(`B${i + 1}`);
+});
+for (const list of gapIds.values()) list.reverse();
+
+const takeGap = line => {
+  let list = gapIds.get(line);
+  if (!list || !list.length) {
+    const key = [...gapIds.keys()].find(k => flat(k) === flat(line));
+    list = key ? gapIds.get(key) : null;
+  }
+  return list && list.length ? list.shift() : null;
+};
+
+const openGaps = () => [...gapIds.values()].reduce((n, l) => n + l.length, 0);
+const nextFreeGap = () => {
+  for (const pair of gapIds) if (pair[1].length) return pair[1].shift();
+  return null;
+};
+
+const out = [];
+const leftovers = [];
+
+for (const s of steps) {
+  if (s.action !== 'insert' || s.blank || !s.value) {
+    out.push(s);
+  } else {
+    const parts = String(s.value).split('\n').map(x => x.trim()).filter(Boolean);
+    const keep = [];
+
+    for (const part of parts) {
+      let best = '', bestScore = 0;
+      for (const line of lines) {
+        if (/_{2,}/.test(line)) {
+          const sc = overlapScore(part, line);
+          if (sc > bestScore) { bestScore = sc; best = line; }
+        }
       }
+
+      let placed = false;
+      if (best && bestScore >= Math.max(10, Math.floor(part.length * 0.45))) {
+        const delta = deltaOf(part, best);
+        const gid = takeGap(best);
+        if (gid && delta) {
+          out.push({ action: 'replace', id: gid, value: delta, label: cut(best.trim(), 90), why: s.why || 'fills the gap in place' });
+          placed = true;
+        } else if (!delta) {
+          placed = true;
+        }
+      }
+      if (!placed) keep.push(part);
     }
-    return isOn(el) === want;
+
+    if (keep.length) leftovers.push({ step: s, parts: keep });
+    else if (!parts.length) out.push(s);
   }
+}
 
-  async function answerTap(el) {
-    return setChecked(el, true);
+for (const item of leftovers) {
+  const keep = [];
+  for (const part of item.parts) {
+    const looksHeading = /:$/.test(part) || part.split(/\s+/).length > 14 || part.length > 220;
+    const gid = openGaps() > 0 && !looksHeading ? nextFreeGap() : null;
+    if (gid) out.push({ action: 'replace', id: gid, value: part, label: cut(part, 90), why: item.step.why || 'fills the next gap' });
+    else keep.push(part);
   }
+  if (keep.length) out.push({ ...item.step, value: keep.join('\n') });
+}
 
-  async function dragTo(src, dst) {
-    src.scrollIntoView({ block: 'center' });
-    await sleep(100);
-    const a = src.getBoundingClientRect(), b = dst.getBoundingClientRect();
-    const from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
-    const to = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+steps = out;
 
-    uiEvent(src, 'pointerdown', { x: from.x, y: from.y, buttons: 1, pointer: true });
-    uiEvent(src, 'mousedown', { x: from.x, y: from.y, buttons: 1 });
-    const steps = 14;
-    for (let i = 1; i <= steps; i++) {
-      const x = from.x + (to.x - from.x) * (i / steps);
-      const y = from.y + (to.y - from.y) * (i / steps);
-      uiEvent(document, 'pointermove', { x, y, buttons: 1, pointer: true });
-      uiEvent(dst, 'mousemove', { x, y, buttons: 1 });
-      await sleep(12);
-    }
-    uiEvent(dst, 'pointerup', { x: to.x, y: to.y, pointer: true });
-    uiEvent(dst, 'mouseup', { x: to.x, y: to.y });
+}
 
-    if (src.getAttribute('draggable') === 'true') {
-      try {
-        const dt = new DataTransfer();
-        src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        dst.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-        src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-      } catch {}
+function reconcileLabels() {
+if (adapter.id === 'docs') return;
+for (const s of steps) {
+const el = idMap.get(String(s.id));
+if (['type', 'insert', 'fill'].includes(s.action) && s.value && el) {
+const lab = labelFor(el) || el.getAttribute('placeholder') || '';
+if (/_{2,}/.test(lab) && overlapScore(s.value, lab) >= Math.max(10, Math.floor(s.value.length * 0.45))) {
+const d = deltaOf(s.value, lab);
+if (d) s.value = d;
+}
+}
+}
+}
+
+async function openFormatTextMenu() {
+const fmt = document.querySelector('#docs-menu-format')
+|| toolbarBtn('Format')
+|| [...document.querySelectorAll('[role=button][aria-label]')].find(b => /^format$/i.test(b.getAttribute('aria-label') || ''));
+if (!fmt) throw new Error('Format menu not found');
+await tap(fmt);
+await sleep(280);
+const text = menuItem(/^text\b/i);
+if (!text) throw new Error('Format → Text not found');
+await tap(text);
+await sleep(280);
+}
+
+async function docsFormat(action, value, prevValue) {
+if (!editable()) throw new Error('Document is read-only — open it in editing mode');
+const frame = docEventFrame();
+if (!frame) throw new Error('Editor event target missing — click into the document once');
+const fb = frame.contentDocument.body;
+
+try { frame.focus(); } catch {}
+try { fb.focus(); } catch {}
+await sleep(50);
+
+if (action === 'selectAll') { keyOn(fb, 'a', 'KeyA', 65, true); await sleep(150); return true; }
+
+const selText = () => String(frame.contentDocument.getSelection?.() || '');
+if (!selText()) {
+  if (prevValue) {
+    if (action === 'heading') {
+      keyOn(fb, 'Home', 'Home', 36, false, true);
+    } else {
+      const n = Math.min(240, String(prevValue).length);
+      for (let i = 0; i < n; i++) {
+        keyOn(fb, 'ArrowLeft', 'ArrowLeft', 37, false, true);
+        if (i % 16 === 15) await sleep(3);
+      }
     }
     await sleep(110);
+  } else {
+    await focusEditor(false);
   }
-
-  /* ═══════════════════════ google docs engine ═══════════════════════ */
-  const EDITOR_SEL = ['.kix-appview-editor', '.kix-appview', '#docs-editor', '.docs-editor-container'];
-
-  function docEditor() {
-    for (const s of EDITOR_SEL) {
-      const el = document.querySelector(s);
-      if (el) return el;
-    }
-    return null;
-  }
-
-  function docEventFrame() {
-    const direct = document.querySelector('iframe.docs-texteventtarget-iframe');
-    if (direct?.contentDocument?.body) return direct;
-    for (const f of document.querySelectorAll('iframe')) {
-      try {
-        const b = f.contentDocument?.body;
-        if (b && (b.isContentEditable || b.getAttribute('contenteditable') === 'true')) return f;
-      } catch {}
-    }
-    return null;
-  }
-
-  const docBody = () => docEventFrame()?.contentDocument?.body || null;
-  const editable = () => !!docEditor() && !!docBody();
-
-  const docScroller = () =>
-    document.querySelector('.kix-scrollable-container')
-    || document.querySelector('.kix-appview-editor')
-    || document.querySelector('.docs-editor-container')
-    || null;
-
-  function docText() {
-    const lines = [...document.querySelectorAll('.kix-lineview')];
-    if (lines.length) {
-      const joined = lines.map(l => clean(l.textContent)).join('\n').trim();
-      if (joined) return joined;
-    }
-
-    const paras = [...document.querySelectorAll('.kix-paragraphview, .kix-wordhtmlgenerator-word-node')];
-    if (paras.length) {
-      const joined = paras.map(p => clean(p.textContent)).join(' ').replace(/\s{2,}/g, ' ').trim();
-      if (joined) return joined;
-    }
-
-    const pick = [
-      () => document.querySelector('.kix-page-content-wrapper')?.textContent,
-      () => document.querySelector('.kix-page')?.textContent,
-      () => document.querySelector('.kix-appview-editor')?.textContent,
-      () => document.querySelector('.kix-appview')?.textContent,
-      () => document.querySelector('#docs-editor')?.textContent,
-      () => document.querySelector('.docs-editor-container')?.textContent,
-      () => document.querySelector('.kix-page-content-wrapper')?.innerText,
-      () => document.querySelector('.kix-appview-editor')?.innerText
-    ];
-    let best = '';
-    for (const get of pick) {
-      let v = '';
-      try { v = clean(get() || ''); } catch {}
-      v = v.trim();
-      if (v.length > best.length) best = v;
-    }
-    return best;
-  }
-
-  function docRawLen() {
-    let n = 0;
-    for (const l of document.querySelectorAll('.kix-lineview')) n += (l.textContent || '').length;
-    return n;
-  }
-
-  function docBlanks() {
-    const out = [];
-    const lines = [...document.querySelectorAll('.kix-lineview')];
-    lines.forEach((line, li) => {
-      const raw = line.textContent || '';
-      if (!/_{2,}/.test(raw)) return;
-      const re = /_{2,}/g;
-      let m;
-      while ((m = re.exec(raw))) out.push({ line, li, start: m.index, len: m[0].length, raw });
-    });
-    return out;
-  }
-
-  function docLines() {
-    return [...document.querySelectorAll('.kix-lineview')]
-      .map(l => clean(l.textContent))
-      .filter(t => t.trim());
-  }
-
-  async function docTextDeep() {
-    const sc = docScroller();
-    if (!sc) return docText();
-
-    const seen = new Map();
-    const harvest = () => {
-      const top = sc.scrollTop;
-      for (const l of document.querySelectorAll('.kix-lineview')) {
-        const r = l.getBoundingClientRect();
-        const y = Math.round(r.top + top);
-        if (!seen.has(y)) seen.set(y, clean(l.textContent));
-      }
-    };
-
-    harvest();
-    const start = sc.scrollTop;
-    const stepSize = Math.max(320, Math.floor(sc.clientHeight * 0.8));
-    const max = sc.scrollHeight || 0;
-
-    for (let y = 0; y < max; y += stepSize) {
-      if (cancelled) break;
-      sc.scrollTop = y;
-      await sleep(70);
-      harvest();
-    }
-    if (max) { sc.scrollTop = max; await sleep(90); harvest(); }
-    sc.scrollTop = start;
-    await sleep(70);
-
-    if (!seen.size) return docText();
-    return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  }
-
-  async function docImages() {
-    const ed = docEditor();
-    if (!ed || !cfg.includeImages) return [];
-    const out = [];
-
-    for (const c of [...ed.querySelectorAll('canvas')]) {
-      if (out.length >= 3) break;
-      if (c.width >= 90 && c.height >= 90) {
-        try {
-          const url = c.toDataURL('image/jpeg', 0.6);
-          if (url && url.length < 1_500_000) {
-            out.push({ alt: 'picture in the document', mime: 'image/jpeg', data: url.split(',')[1] });
-          }
-        } catch {}
-      }
-    }
-
-    if (out.length < 3) {
-      for (const el of [...ed.querySelectorAll('.kix-image, [class*="image"], [style*="background-image"]')].slice(0, 14)) {
-        if (out.length >= 3) break;
-        const bg = getComputedStyle(el).backgroundImage || '';
-        const m = /url\(["']?(.+?)["']?\)/.exec(bg);
-        if (m) {
-          const got = await fetchAsImage(m[1]);
-          if (got) out.push({ alt: 'picture in the document', mime: got.mime, data: got.data });
-        }
-      }
-    }
-
-    if (out.length < 3) {
-      for (const f of await collectImages(ed, 3 - out.length)) out.push(f);
-    }
-
-    return out.slice(0, 3);
-  }
-
-  function docTarget() {
-    const ed = docEditor();
-    if (!ed) return null;
-    return ed.querySelector?.('.kix-page-content-wrapper') || ed.querySelector?.('.kix-page') || ed;
-  }
-
-  function toolbarBtn(label) {
-    const want = norm(label);
-    const cands = [...document.querySelectorAll(
-      '#docs-toolbar [role=button], .docs-titlebar [role=button], [role=button][aria-label], [role=button][data-tooltip], button[aria-label]'
-    )];
-    for (const b of cands) {
-      if (!visible(b) || host?.contains(b)) continue;
-      const keys = [b.getAttribute('aria-label'), b.getAttribute('data-tooltip'), b.getAttribute('title')]
-        .filter(Boolean).map(norm);
-      if (keys.some(k => k === want || k.startsWith(want))) return b;
-    }
-    return null;
-  }
-
-  function menuItem(re) {
-    const items = [...document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=option]')].filter(visible);
-    return items.find(i => re.test(((i.innerText || i.getAttribute('aria-label') || '') + '').trim())) || null;
-  }
-
-  function keyOn(el, key, code, keyCode, ctrl, shift) {
-    for (const type of ['keydown', 'keyup']) {
-      el.dispatchEvent(new KeyboardEvent(type, {
-        key, code, keyCode, which: keyCode,
-        ctrlKey: !!ctrl, shiftKey: !!shift, bubbles: true, cancelable: true
-      }));
-    }
-  }
-
-  function docClickAt(x, y) {
-    let target = null;
-    try { target = document.elementFromPoint(x, y); } catch {}
-    if (!target || host?.contains(target)) target = docTarget();
-    if (!target) return null;
-    uiEvent(target, 'pointerover', { x, y, pointer: true });
-    uiEvent(target, 'pointermove', { x, y, pointer: true });
-    uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
-    uiEvent(target, 'mousedown', { x, y, buttons: 1 });
-    uiEvent(target, 'pointerup', { x, y, pointer: true });
-    uiEvent(target, 'mouseup', { x, y });
-    uiEvent(target, 'click', { x, y });
-    return target;
-  }
-
-  function setProxyCaret(fb) {
-    try {
-      const d = fb.ownerDocument;
-      const sel = d.getSelection();
-      const range = d.createRange();
-      range.selectNodeContents(fb);
-      range.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    } catch {}
-  }
-
-  function proxyFocused(frame, fb) {
-    try {
-      const d = frame.contentDocument;
-      return d.activeElement === fb || fb.contains(d.activeElement);
-    } catch { return false; }
-  }
-
-  async function focusEditor(atEnd, anchor) {
-    const frame = docEventFrame();
-    if (!frame) throw new Error('Editor event target missing — click into the document once');
-    const fb = frame.contentDocument.body;
-
-    const aim = () => {
-      let el = anchor;
-      if (!el) {
-        const lines = document.querySelectorAll('.kix-lineview');
-        const pages = document.querySelectorAll('.kix-page');
-        el = lines.length ? (atEnd ? lines[lines.length - 1] : lines[0])
-          : pages.length ? (atEnd ? pages[pages.length - 1] : pages[0])
-          : docTarget();
-      }
-      if (!el) return;
-      try { el.scrollIntoView({ block: 'center' }); } catch {}
-      const r = el.getBoundingClientRect();
-      docClickAt(r.left + Math.min(Math.max(r.width - 6, 8), 14), r.top + Math.max(4, r.height / 2));
-    };
-
-    aim();
-    await sleep(60);
-
-    for (let i = 0; i < 3; i++) {
-      try { frame.focus(); } catch {}
-      try { frame.contentWindow.focus(); } catch {}
-      try { fb.focus(); } catch {}
-      await sleep(40);
-      if (proxyFocused(frame, fb)) break;
-      aim();
-      await sleep(60);
-    }
-
-    setProxyCaret(fb);
-    if (atEnd) { keyOn(fb, 'End', 'End', 35, true); await sleep(100); }
-    return fb;
-  }
-
-  async function typeKeys(fb, text) {
-    for (let i = 0; i < text.length; i++) {
-      if (cancelled) return;
-      const ch = text[i];
-      if (ch === '\n') {
-        for (const t of ['keydown', 'keyup']) {
-          fb.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-        }
-        await sleep(5);
-      } else {
-        const code = ch.charCodeAt(0);
-        const init = { key: ch, keyCode: code, which: code, charCode: code, bubbles: true, cancelable: true };
-        fb.dispatchEvent(new KeyboardEvent('keydown', init));
-        fb.dispatchEvent(new KeyboardEvent('keypress', init));
-        fb.dispatchEvent(new KeyboardEvent('keyup', init));
-        if (i % 4 === 3) await sleep(1);
-      }
-    }
-  }
-
-  async function docsInsert(text, atEnd) {
-    if (!text) return true;
-    if (!editable()) throw new Error('Document is read-only — open it in editing mode');
-
-    const frame = docEventFrame();
-    if (!frame) throw new Error('Editor event target missing — click into the document once');
-
-    const want = flat(text).slice(0, 20);
-    const beforeLen = docRawLen();
-    const landed = () => {
-      if (docRawLen() !== beforeLen) return true;
-      return want ? flat(docText()).includes(want) : false;
-    };
-
-    let fb = await focusEditor(atEnd);
-
-    const refocus = async () => {
-      const body = frame.contentDocument.body;
-      if (proxyFocused(frame, body)) { setProxyCaret(body); return body; }
-      return focusEditor(atEnd);
-    };
-
-    const attempt = async (fn, ms) => {
-      try { await fn(); } catch { return false; }
-      return waitFor(landed, ms, 35);
-    };
-
-    if (await attempt(() => {
-      fb.dispatchEvent(new InputEvent('beforeinput', {
-        bubbles: true, cancelable: true, inputType: 'insertText', data: text
-      }));
-    }, 420)) return true;
-
-    if (await attempt(async () => {
-      fb = await refocus();
-      fb.ownerDocument.execCommand('insertText', false, text);
-    }, 420)) return true;
-
-    if (await attempt(async () => { fb = await refocus(); await typeKeys(fb, text); }, 1800)) return true;
-
-    if (await attempt(() => {
-      const dt = new DataTransfer();
-      dt.setData('text/plain', text);
-      fb.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-    }, 600)) return true;
-
-    const lines = String(text).split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      if (cancelled) break;
-      if (lines[i]) {
-        fb = await refocus();
-        let done = false;
-        try { done = fb.ownerDocument.execCommand('insertText', false, lines[i]); } catch {}
-        if (!done) await typeKeys(fb, lines[i]);
-        await sleep(16);
-      }
-      if (i < lines.length - 1) {
-        fb.dispatchEvent(new InputEvent('beforeinput', {
-          bubbles: true, cancelable: true, inputType: 'insertParagraph', data: null
-        }));
-        await sleep(22);
-      }
-    }
-    return waitFor(landed, 900, 35);
-  }
-
-  async function docReplaceBlank(id, value, hint) {
-    if (!value) return false;
-    if (!editable()) throw new Error('Document is read-only — open it in editing mode');
-
-    const blanks = docBlanks();
-    if (!blanks.length) return false;
-
-    const want = Number(String(id || '').replace(/\D+/g, '')) - 1;
-    const h = norm(hint || '');
-    let pick = h.length >= 8 ? blanks.find(b => norm(b.raw).includes(h)) || null : null;
-    if (!pick && Number.isFinite(want) && want >= 0) pick = blanks[want] || null;
-    if (!pick) pick = blanks[0];
-
-    const frame = docEventFrame();
-    if (!frame) throw new Error('Editor event target missing — click into the document once');
-
-    const fb = await focusEditor(false, pick.line);
-
-    const r = pick.line.getBoundingClientRect();
-    const rawLen = Math.max(1, (pick.line.textContent || '').length);
-    const cx = r.left + Math.min(r.width - 3, Math.max(3, ((pick.start + pick.len / 2) / rawLen) * r.width));
-    docClickAt(cx, r.top + r.height / 2);
-    await sleep(70);
-
-    const selText = () => String(frame.contentDocument.getSelection?.() || '').replace(/\u200b/g, '').trim();
-
-    for (let i = 0; i < pick.len; i++) {
-      keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
-      if (i % 10 === 9) await sleep(3);
-    }
-    await sleep(60);
-
-    let selected = selText();
-
-    if (!/^_{2,}$/.test(selected)) {
-      keyOn(fb, 'Home', 'Home', 36, false, false);
-      await sleep(60);
-      for (let i = 0; i < pick.start; i++) {
-        keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
-        if (i % 14 === 13) await sleep(3);
-      }
-      await sleep(50);
-      for (let i = 0; i < pick.len; i++) {
-        keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
-        if (i % 10 === 9) await sleep(3);
-      }
-      await sleep(60);
-      selected = selText();
-    }
-
-    if (!/^_{2,}$/.test(selected)) {
-      for (let i = 0; i < pick.len; i++) {
-        keyOn(fb, 'Delete', 'Delete', 46, false, false);
-        if (i % 10 === 9) await sleep(3);
-      }
-      await sleep(60);
-    }
-
-    const probe = flat(value).slice(0, 16);
-    const beforeLen = docRawLen();
-    const landed = () => docRawLen() !== beforeLen || (probe ? flat(docText()).includes(probe) : false);
-
-    try { fb.focus(); } catch {}
-    fb.dispatchEvent(new InputEvent('beforeinput', {
-      bubbles: true, cancelable: true, inputType: 'insertText', data: value
-    }));
-    if (await waitFor(landed, 700, 35)) return true;
-
-    try { fb.ownerDocument.execCommand('insertText', false, value); } catch {}
-    if (await waitFor(landed, 500, 35)) return true;
-
-    await typeKeys(fb, value);
-    return waitFor(landed, 700, 35);
-  }
-
-  /* ═══════════════════════ plan repair ═══════════════════════ */
-  function reconcileDocBlanks() {
-    if (adapter.id !== 'docs') return;
-    const blanks = docBlanks();
-    if (!blanks.length) return;
-    const lines = docLines();
-    if (!lines.length) return;
-
-    const gapIds = new Map();
-    blanks.forEach((b, i) => {
-      const t = clean(b.line.textContent);
-      if (!gapIds.has(t)) gapIds.set(t, []);
-      gapIds.get(t).push(`B${i + 1}`);
-    });
-    for (const list of gapIds.values()) list.reverse();
-
-    const takeGap = line => {
-      let list = gapIds.get(line);
-      if (!list || !list.length) {
-        const key = [...gapIds.keys()].find(k => flat(k) === flat(line));
-        list = key ? gapIds.get(key) : null;
-      }
-      return list && list.length ? list.shift() : null;
-    };
-
-    const openGaps = () => [...gapIds.values()].reduce((n, l) => n + l.length, 0);
-    const nextFreeGap = () => {
-      for (const pair of gapIds) if (pair[1].length) return pair[1].shift();
-      return null;
-    };
-
-    const out = [];
-    const leftovers = [];
-
-    for (const s of steps) {
-      if (s.action !== 'insert' || s.blank || !s.value) {
-        out.push(s);
-      } else {
-        const parts = String(s.value).split('\n').map(x => x.trim()).filter(Boolean);
-        const keep = [];
-
-        for (const part of parts) {
-          let best = '', bestScore = 0;
-          for (const line of lines) {
-            if (/_{2,}/.test(line)) {
-              const sc = overlapScore(part, line);
-              if (sc > bestScore) { bestScore = sc; best = line; }
-            }
-          }
-
-          let placed = false;
-          if (best && bestScore >= Math.max(10, Math.floor(part.length * 0.45))) {
-            const delta = deltaOf(part, best);
-            const gid = takeGap(best);
-            if (gid && delta) {
-              out.push({ action: 'replace', id: gid, value: delta, label: cut(best.trim(), 90), why: s.why || 'fills the gap in place' });
-              placed = true;
-            } else if (!delta) {
-              placed = true;
-            }
-          }
-          if (!placed) keep.push(part);
-        }
-
-        if (keep.length) leftovers.push({ step: s, parts: keep });
-        else if (!parts.length) out.push(s);
-      }
-    }
-
-    for (const item of leftovers) {
-      const keep = [];
-      for (const part of item.parts) {
-        const looksHeading = /:$/.test(part) || part.split(/\s+/).length > 14 || part.length > 220;
-        const gid = openGaps() > 0 && !looksHeading ? nextFreeGap() : null;
-        if (gid) out.push({ action: 'replace', id: gid, value: part, label: cut(part, 90), why: item.step.why || 'fills the next gap' });
-        else keep.push(part);
-      }
-      if (keep.length) out.push({ ...item.step, value: keep.join('\n') });
-    }
-
-    steps = out;
-  }
-
-  function reconcileLabels() {
-    if (adapter.id === 'docs') return;
-    for (const s of steps) {
-      const el = idMap.get(String(s.id));
-      if (['type', 'insert', 'fill'].includes(s.action) && s.value && el) {
-        const lab = labelFor(el) || el.getAttribute('placeholder') || '';
-        if (/_{2,}/.test(lab) && overlapScore(s.value, lab) >= Math.max(10, Math.floor(s.value.length * 0.45))) {
-          const d = deltaOf(s.value, lab);
-          if (d) s.value = d;
-        }
-      }
-    }
-  }
-
-  async function openFormatTextMenu() {
-    const fmt = document.querySelector('#docs-menu-format')
-      || toolbarBtn('Format')
-      || [...document.querySelectorAll('[role=button][aria-label]')].find(b => /^format$/i.test(b.getAttribute('aria-label') || ''));
-    if (!fmt) throw new Error('Format menu not found');
-    await tap(fmt);
+}
+
+if (action === 'bold' || action === 'italic' || action === 'underline') {
+  const map = { bold: ['Bold', 'b', 66], italic: ['Italic', 'i', 73], underline: ['Underline', 'u', 85] };
+  const [label, key, code] = map[action];
+  const btn = toolbarBtn(label);
+  if (btn) await tap(btn);
+  else keyOn(fb, key, `Key${key.toUpperCase()}`, code, true);
+  await sleep(140);
+} else if (action === 'highlight') {
+  const btn = toolbarBtn('Highlight color') || toolbarBtn('Highlight');
+  if (btn) {
+    await tap(btn);
     await sleep(280);
-    const text = menuItem(/^text\b/i);
-    if (!text) throw new Error('Format → Text not found');
-    await tap(text);
-    await sleep(280);
+  } else {
+    await openFormatTextMenu();
+    const hl = menuItem(/highlight/i);
+    if (!hl) throw new Error('highlight control not found');
+    await tap(hl);
+    await sleep(300);
   }
-
-  async function docsFormat(action, value, prevValue) {
-    if (!editable()) throw new Error('Document is read-only — open it in editing mode');
-    const frame = docEventFrame();
-    if (!frame) throw new Error('Editor event target missing — click into the document once');
-    const fb = frame.contentDocument.body;
-
-    try { frame.focus(); } catch {}
-    try { fb.focus(); } catch {}
-    await sleep(50);
-
-    if (action === 'selectAll') { keyOn(fb, 'a', 'KeyA', 65, true); await sleep(150); return true; }
-
-    const selText = () => String(frame.contentDocument.getSelection?.() || '');
-    if (!selText()) {
-      if (prevValue) {
-        if (action === 'heading') {
-          keyOn(fb, 'Home', 'Home', 36, false, true);
-        } else {
-          const n = Math.min(240, String(prevValue).length);
-          for (let i = 0; i < n; i++) {
-            keyOn(fb, 'ArrowLeft', 'ArrowLeft', 37, false, true);
-            if (i % 16 === 15) await sleep(3);
-          }
-        }
-        await sleep(110);
-      } else {
-        await focusEditor(false);
-      }
-    }
-
-    if (action === 'bold' || action === 'italic' || action === 'underline') {
-      const map = { bold: ['Bold', 'b', 66], italic: ['Italic', 'i', 73], underline: ['Underline', 'u', 85] };
-      const [label, key, code] = map[action];
-      const btn = toolbarBtn(label);
-      if (btn) await tap(btn);
-      else keyOn(fb, key, `Key${key.toUpperCase()}`, code, true);
-      await sleep(140);
-    } else if (action === 'highlight') {
-      const btn = toolbarBtn('Highlight color') || toolbarBtn('Highlight');
-      if (btn) {
-        await tap(btn);
-        await sleep(280);
-      } else {
-        await openFormatTextMenu();
-        const hl = menuItem(/highlight/i);
-        if (!hl) throw new Error('highlight control not found');
-        await tap(hl);
-        await sleep(300);
-      }
-      const swatch = [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)
-        .find(c => /yellow/i.test(c.getAttribute('aria-label') || c.title || ''))
-        || [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)[0];
-      if (!swatch) throw new Error('colour palette did not open');
-      await tap(swatch);
-      await sleep(160);
-    } else if (action === 'heading') {
-      const want = norm(value || 'heading 1');
-      const combo = document.querySelector('[role=combobox][aria-label*="style" i], [aria-label*="Styles" i][role=combobox]')
-        || toolbarBtn('Styles');
-      let applied = false;
-      if (combo) {
-        await tap(combo);
-        await sleep(260);
-        const items = [...document.querySelectorAll('[role=option], [role=menuitemradio]')].filter(visible);
-        const hit = items.find(i => norm(i.innerText || i.textContent) === want)
-          || items.find(i => norm(i.innerText || i.textContent).includes(want));
-        if (hit) { await tap(hit); await sleep(200); applied = true; }
-      }
-      if (!applied) {
-        await openFormatTextMenu();
-        const styles = menuItem(/^styles\b/i) || menuItem(/heading/i);
-        if (!styles) throw new Error(`style "${value}" not found`);
-        await tap(styles);
-        await sleep(250);
-        const pick = menuItem(new RegExp(want.replace(/[^\w ]/g, ''), 'i')) || menuItem(/heading/i);
-        if (!pick) throw new Error(`style "${value}" not found`);
-        await tap(pick);
-        await sleep(200);
-      }
-    } else {
-      throw new Error(`unknown format ${action}`);
-    }
-
-    try { fb.focus(); } catch {}
-    keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
-    await sleep(60);
-    return true;
+  const swatch = [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)
+    .find(c => /yellow/i.test(c.getAttribute('aria-label') || c.title || ''))
+    || [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)[0];
+  if (!swatch) throw new Error('colour palette did not open');
+  await tap(swatch);
+  await sleep(160);
+} else if (action === 'heading') {
+  const want = norm(value || 'heading 1');
+  const combo = document.querySelector('[role=combobox][aria-label*="style" i], [aria-label*="Styles" i][role=combobox]')
+    || toolbarBtn('Styles');
+  let applied = false;
+  if (combo) {
+    await tap(combo);
+    await sleep(260);
+    const items = [...document.querySelectorAll('[role=option], [role=menuitemradio]')].filter(visible);
+    const hit = items.find(i => norm(i.innerText || i.textContent) === want)
+      || items.find(i => norm(i.innerText || i.textContent).includes(want));
+    if (hit) { await tap(hit); await sleep(200); applied = true; }
   }
+  if (!applied) {
+    await openFormatTextMenu();
+    const styles = menuItem(/^styles\b/i) || menuItem(/heading/i);
+    if (!styles) throw new Error(`style "${value}" not found`);
+    await tap(styles);
+    await sleep(250);
+    const pick = menuItem(new RegExp(want.replace(/[^\w ]/g, ''), 'i')) || menuItem(/heading/i);
+    if (!pick) throw new Error(`style "${value}" not found`);
+    await tap(pick);
+    await sleep(200);
+  }
+} else {
+  throw new Error(`unknown format ${action}`);
+}
 
-  /* ═══════════════════════ adapters ═══════════════════════ */
-  const genericAdapter = {
-    id: 'web', label: 'Web page', iconName: 'search', keepSubmit: true,
-    pace: { before: 60, after: 70 },
-    note: 'Any site. Questions are grouped with the controls that answer them.',
-    blocks() {
-      const cands = [...document.querySelectorAll(
-        'fieldset, [role=group], form li, .form-group, .question, .field, [class*="question" i], [class*="form-group" i]'
-      )].filter(el => !host?.contains(el) && visible(el) && el.querySelector(SEL));
-      const inner = cands.filter(el => !cands.some(o => o !== el && el.contains(o) && o.querySelector(SEL)));
-      return inner.slice(0, 140);
-    },
-    scan() {
-      idMap = new Map();
-      const out = []; let n = 0;
-      const add = el => {
-        if (!el || host?.contains(el) || !visible(el)) return null;
-        let id = el.getAttribute('data-vpp');
-        if (!id) {
-          if (n >= cfg.maxElements) return null;
-          n++; id = String(n); el.setAttribute('data-vpp', id);
-        }
-        idMap.set(id, el);
-        return id;
-      };
+try { fb.focus(); } catch {}
+keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
+await sleep(60);
+return true;
 
-      const seen = new Set();
-      let qi = 0;
+}
 
-      for (const b of this.blocks()) {
-        const ctl = [...b.querySelectorAll(SEL)].filter(el => !host?.contains(el) && visible(el));
-        if (ctl.length && !ctl.every(el => seen.has(el))) {
-          qi++;
-          const q = questionFor(ctl[0])
-            || (b.innerText || '').split('\n').map(x => x.trim()).find(Boolean) || '';
-          out.push(`Q${qi} question="${cut(q, 200)}"`);
-          for (const el of ctl) {
-            if (!seen.has(el)) {
-              seen.add(el);
-              const id = add(el);
-              if (id) out.push(`  ${describe(el, id)}`);
-            }
-          }
-        }
-      }
+/* ═══════════════════════ adapters ═══════════════════════ /
+const genericAdapter = {
+id: 'web', label: 'Web page', iconName: 'search', keepSubmit: true,
+pace: { before: 60, after: 70 },
+note: 'Any site. Questions are grouped with the controls that answer them.',
+blocks() {
+const cands = [...document.querySelectorAll(
+'fieldset, [role=group], form li, .form-group, .question, .field, [class="question" i], [class*="form-group" i]'
+)].filter(el => !host?.contains(el) && visible(el) && el.querySelector(SEL));
+const inner = cands.filter(el => !cands.some(o => o !== el && el.contains(o) && o.querySelector(SEL)));
+return inner.slice(0, 140);
+},
+scan() {
+idMap = new Map();
+const out = []; let n = 0;
+const add = el => {
+if (!el || host?.contains(el) || !visible(el)) return null;
+let id = el.getAttribute('data-vpp');
+if (!id) {
+if (n >= cfg.maxElements) return null;
+n++; id = String(n); el.setAttribute('data-vpp', id);
+}
+idMap.set(id, el);
+return id;
+};
 
-      let rest = 0;
-      for (const el of document.querySelectorAll(SEL)) {
+  const seen = new Set();
+  let qi = 0;
+
+  for (const b of this.blocks()) {
+    const ctl = [...b.querySelectorAll(SEL)].filter(el => !host?.contains(el) && visible(el));
+    if (ctl.length && !ctl.every(el => seen.has(el))) {
+      qi++;
+      const q = questionFor(ctl[0])
+        || (b.innerText || '').split('\n').map(x => x.trim()).find(Boolean) || '';
+      out.push(`Q${qi} question="${cut(q, 200)}"`);
+      for (const el of ctl) {
         if (!seen.has(el)) {
-          const id = add(el);
-          if (id) {
-            rest++;
-            out.push(`  ${describe(el, id)}`);
-          }
-        }
-      }
-      if (rest) out.push(`(above are ${rest} controls outside any question)`);
-
-      const main = document.querySelector('main, [role=main], article, form') || document.body;
-      const text = cfg.includeText ? cut((main.innerText || '').replace(/\n{3,}/g, '\n\n').trim(), cfg.maxText) : '';
-      return { controls: out, text, images: [], sig: '', optionCount: 0 };
-    },
-    async typeInto(el, text, atEnd, replace) {
-      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return typeIntoInput(el, text);
-      return insertEditable(el, text, atEnd, replace);
-    },
-    async replace(el, id, value, hint) {
-      if (!el) return false;
-      if (el.isContentEditable) return fillRunInEditable(el, value, hint);
-      if (/_{2,}/.test(el.value || '')) {
-        const cur = el.value;
-        const m = cur.match(/_{2,}/);
-        el.value = cur.slice(0, m.index) + value + cur.slice(m.index + m[0].length);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
-      }
-      setNative(el, value);
-      return true;
-    }
-  };
-
-  const docsAdapter = {
-    id: 'docs', label: 'Google Docs', iconName: 'doc',
-    pace: { before: 25, after: 55 },
-    note: 'Reads the entire document and fills the ____ gaps in place; only material that is not already there gets appended.',
-    noIdActions: ['insert', 'type', 'replace'],
-    scan() {
-      const ed = docEditor();
-      const out = [];
-      if (ed) {
-        const node = docTarget();
-        if (node) node.setAttribute('data-vpp', 1);
-        idMap.set('1', node || ed);
-        const body = docText();
-        const preview = body ? ` preview="${cut(body.replace(/\s+/g, ' '), 320)}"` : ' preview="(not read yet)"';
-        out.push(`[1] document-body label="Document body" (${(body.match(/\S+/g) || []).length} words, ${editable() ? 'editable' : 'read-only'})${preview}`);
-
-        const blanks = docBlanks();
-        if (blanks.length) {
-          out.push(`BLANKS: ${blanks.length} fill-in-the-blank gap(s) marked ____ below. Each one gets a "replace" step: id B1…B${blanks.length}, in order, value = only the missing words. Do not retype their sentences.`);
-          blanks.slice(0, 80).forEach((b, i) => {
-            out.push(`  [B${i + 1}] context="${cut(b.raw.replace(/\s+/g, ' ').trim(), 200)}"`);
-          });
-        }
-      }
-      let n = 1;
-      for (const el of document.querySelectorAll('#docs-toolbar [role=button][aria-label], [role=combobox][aria-label]')) {
-        if (n >= 30 || host?.contains(el) || !visible(el)) continue;
-        n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
-      }
-      const text = cfg.includeText ? cut(docText().replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000)) : '';
-      return { controls: out, text, images: [], sig: '', optionCount: 0 };
-    },
-    deepText: docTextDeep,
-    images: docImages,
-    writable(el) { return !el || !!el.closest('.kix-appview-editor, .kix-appview, #docs-editor, .docs-editor-container'); },
-    async typeInto(el, text, atEnd) { return docsInsert(text, atEnd); },
-    async replace(el, id, value, hint) { return docReplaceBlank(id, value, hint); },
-    async format(action, value, prev) { return docsFormat(action, value, prev); },
-    readBack() { return docText(); }
-  };
-
-  const slidesAdapter = {
-    id: 'slides', label: 'Google Slides', iconName: 'type',
-    note: 'Click into a text box to enter edit mode, then type over its contents.',
-    scan() {
-      const out = []; let n = 0;
-      for (const el of document.querySelectorAll('[contenteditable="true"], .sketchy-text-content')) {
-        if (host?.contains(el) || !visible(el) || n >= 20) continue;
-        n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
-        out.push(`${describe(el, n)} — active text box`);
-      }
-      for (const el of document.querySelectorAll('input, [role=button][aria-label]')) {
-        if (host?.contains(el) || !visible(el) || n >= 40) continue;
-        n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
-      }
-      const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
-      const text = cfg.includeText ? cut((box?.innerText || '').trim(), cfg.maxText) : '';
-      return { controls: out, text, images: [], sig: '', optionCount: 0 };
-    },
-    async images() {
-      const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
-      return collectImages(box || document, 2);
-    },
-    async typeInto(el, text, atEnd, replace) {
-      if (!el.isContentEditable) {
-        el.click();
-        await sleep(160);
-        const box = document.querySelector('.sketchy-text-content[contenteditable="true"], [contenteditable="true"]');
-        if (box) el = box;
-      }
-      return insertEditable(el, text, atEnd, replace);
-    },
-    async replace(el, id, value, hint) {
-      if (!el) return false;
-      return fillRunInEditable(el, value, hint);
-    }
-  };
-
-  const sheetsAdapter = {
-    id: 'sheets', label: 'Google Sheets', iconName: 'type', fast: true,
-    pace: { before: 35, after: 50 },
-    note: 'Canvas grid — the formula bar is the write target, Enter commits.',
-    scan() {
-      const bar = document.querySelector('#t-formula-bar-input, .waffle-name-box');
-      const out = []; let n = 0;
-      if (bar) { n++; bar.setAttribute('data-vpp', 1); idMap.set('1', bar); out.push('[1] input label="Formula bar" — cell value entry'); }
-      for (const el of document.querySelectorAll('[role=button][aria-label], [role=combobox]')) {
-        if (host?.contains(el) || !visible(el) || n >= 30) continue;
-        n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
-      }
-      return { controls: out, text: '', images: [], sig: '', optionCount: 0 };
-    },
-    async typeInto(el, text) {
-      el.focus();
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      keyOn(el, 'Enter', 'Enter', 13, false);
-    }
-  };
-
-  const Q_BLOCK = '.freebirdFormviewerViewItemsItemItem, [role=listitem]';
-
-  function questionTitle(block) {
-    if (!block) return '';
-    const t = block.querySelector(
-      '[role=heading], .freebirdFormviewerViewItemsItemItemTitle, .M7eMe, .freebirdFormviewerViewItemsItemTitleContainer'
-    );
-    if (t) {
-      const s = (t.innerText || '').replace(/\s+/g, ' ').trim();
-      if (s) return s;
-    }
-    const line = (block.innerText || '').split('\n').map(x => x.trim())
-      .find(x => x && !/^(your answer|\*|required|optional)$/i.test(x));
-    return line || '';
-  }
-
-  function answerKey(block) {
-    const lines = (block?.innerText || '').split('\n').map(x => x.trim());
-    const i = lines.findIndex(x => /^correct answers?\s*:?$/i.test(x.replace(/[\s.:]+$/, '')));
-    if (i < 0) return [];
-    const multi = /answers/i.test(lines[i]);
-    const out = [];
-    for (let j = i + 1; j < lines.length && out.length < 12; j++) {
-      const v = lines[j];
-      if (!v) { if (out.length) break; } else {
-        out.push(v);
-        if (!multi) break;
-      }
-    }
-    return out;
-  }
-
-  function choiceControls(block) {
-    const map = new Map();
-    const raw = [...block.querySelectorAll('input[type=checkbox], [role=checkbox]')].filter(visible);
-    for (const el of raw) {
-      const k = norm(optionText(el));
-      if (!k) continue;
-      const prev = map.get(k);
-      if (!prev) { map.set(k, el); continue; }
-      if (prev.tagName === 'INPUT' && el.tagName !== 'INPUT') map.set(k, el);
-    }
-    return map;
-  }
-
-  const formsAdapter = {
-    id: 'forms', label: 'Google Forms', iconName: 'doc', fast: true,
-    pace: { before: 25, after: 40 },
-    note: 'One block per question: a Q line carrying the question text and its option count, then its controls with option text.',
-    scan() {
-      idMap = new Map();
-      const out = []; let n = 0;
-      for (const el of document.querySelectorAll('[data-vpp]')) {
-        const v = Number(el.getAttribute('data-vpp'));
-        if (v > n) n = v;
-      }
-      const add = el => {
-        if (!el || host?.contains(el) || !visible(el)) return null;
-        let id = el.getAttribute('data-vpp');
-        if (!id) {
-          if (n >= cfg.maxElements) return null;
-          n++; id = String(n); el.setAttribute('data-vpp', id);
-        }
-        idMap.set(id, el);
-        return id;
-      };
-
-      const seen = new Set();
-      let qi = 0;
-
-      for (const b of this.blocks()) {
-        qi++;
-        const q = questionTitle(b);
-        const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
-        const multi = boxes > 1;
-        const hasImg = !!b.querySelector('img');
-        const key = answerKey(b);
-        out.push(
-          `Q${qi} question="${cut(q || '(untitled question)', 220)}"` +
-          `${multi ? ` multi(${boxes})` : ''}${hasImg ? ' IMAGE' : ''}` +
-          `${key.length ? ` answers="${cut(key.join(' | '), 160)}"` : ''}`
-        );
-
-        const raw = [...b.querySelectorAll(SEL)].filter(el => !seen.has(el) && !host?.contains(el) && visible(el));
-        const picked = [];
-        const byOpt = new Map();
-        for (const el of raw) {
-          if (!isChoiceEl(el)) { picked.push(el); continue; }
-          const k = norm(optionText(el)) || ('#' + picked.length);
-          const at = byOpt.get(k);
-          if (at === undefined) { byOpt.set(k, picked.length); picked.push(el); }
-          else if (picked[at].tagName === 'INPUT' && el.tagName !== 'INPUT') picked[at] = el;
-        }
-
-        for (const el of picked) {
           seen.add(el);
           const id = add(el);
           if (id) out.push(`  ${describe(el, id)}`);
         }
       }
-
-      let rest = 0;
-      for (const el of document.querySelectorAll(SEL)) {
-        if (!seen.has(el)) {
-          const id = add(el);
-          if (id) {
-            rest++;
-            out.push(`  ${describe(el, id)}`);
-          }
-        }
-      }
-      if (rest) out.push(`(above are ${rest} controls outside any question)`);
-
-      const main = document.querySelector('[role=main], .freebirdFormviewerViewFormContent');
-      const full = (main?.innerText || '').trim();
-      const graded = /^correct answers?:?$/im.test(full);
-      const text = cfg.includeText ? cut(full, Math.max(cfg.maxText, 16000)) : '';
-      return { controls: out, text, images: [], sig: '', optionCount: 0, graded };
-    },
-    async images(scope) {
-      if (!cfg.includeImages || !scope) return [];
-      const blocks = [...scope.querySelectorAll(Q_BLOCK)];
-      const out = [];
-      for (let i = 0; i < blocks.length && out.length < 24; i++) {
-        const b = blocks[i];
-        if (b.querySelector('img')) {
-          const q = questionTitle(b).slice(0, 100);
-          for (const f of await collectImages(b, 2)) {
-            out.push({ ...f, alt: `image attached to Q${i + 1} "${q}" — ${f.alt}`.trim() });
-          }
-        }
-      }
-      return out;
-    },
-    blocks() {
-      return [...document.querySelectorAll(Q_BLOCK)].filter(x => !host?.contains(x));
-    },
-    async typeInto(el, text, atEnd, replace) {
-      if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
-      return setNative(el, text);
-    },
-    async replace(el, id, value, hint) {
-      if (!el) return false;
-      if (el.isContentEditable) return fillRunInEditable(el, value, hint);
-      setNative(el, value);
-      return true;
     }
-  };
+  }
 
-  /* ── live quiz engine ── */
-  const QUIZ_HOSTS = [
-    'wayground.com', 'quizizz.com', 'kahoot.it', 'create.kahoot.it',
-    'blooket.com', 'play.blooket.com', 'gimkit.com', 'quizlet.com', 'classroom-screen.com',
-    'quizizz.ai', 'splashlearn.com', 'prodigygame.com', 'ixl.com', 'edpuzzle.com',
-    'nearpod.com', 'peardeck.com', 'socrative.com', 'formative.com', 'thatquiz.org'
-  ];
-
-  const OPTION_SEL = [
-    'button', '[role=button]', '[role=option]', '[role=radio]', '[role=checkbox]',
-    'label', 'li[tabindex]', 'input[type=radio]', 'input[type=checkbox]',
-    '[data-testid*="answer" i]', '[data-testid*="option" i]',
-    '[data-cy*="answer" i]', '[data-cy*="option" i]',
-    '[class*="answer" i]', '[class*="option" i]', '[class*="choice" i]'
-  ].join(',');
-
-  const ADVANCE_RE = /^(next|continue|submit|check|skip|done|enter|go on|submit answer|check answer|next question|continue quiz|finish|turn in|hand in)$/i;
-
-  const quizAdapter = {
-    id: 'quiz', label: 'Live quiz', iconName: 'play', auto: true,
-    pace: { before: 80, after: 100 },
-    paceFor() { return { before: 80, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
-    note: 'One question at a time. Options are listed as "option" and a text answer box as "field". Answer, then advance if an advance control is listed.',
-    scan() {
-      idMap = new Map();
-      const out = []; let n = 0;
-      const add = el => {
-        if (!el || host?.contains(el) || !visible(el)) return null;
-        n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
-        return `[${n}]`;
-      };
-
-      const qEl = [...document.querySelectorAll(
-        '[data-testid*="question" i], [class*="question" i], [class*="prompt" i], h1, h2, [role=heading]'
-      )].filter(el => visible(el) && !host?.contains(el))
-        .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || null;
-      const q = (qEl?.innerText || '').trim().slice(0, 500);
-      if (qEl) { const tag = add(qEl); if (tag) out.push(`${tag} question-text text="${cut(q, 400)}"`); }
-
-      const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
-      let options = [], advancers = [];
-
-      for (const el of cands) {
-        const skip = el === qEl || (qEl && el.contains(qEl)) || host?.contains(el);
-        if (!skip) {
-          const t = optionText(el).trim();
-          if (ADVANCE_RE.test(t) || ADVANCE_RE.test((el.getAttribute('aria-label') || '').trim())) {
-            advancers.push(el);
-          } else if (t && t.length <= 200) {
-            options.push(el);
-          }
-        }
+  let rest = 0;
+  for (const el of document.querySelectorAll(SEL)) {
+    if (!seen.has(el)) {
+      const id = add(el);
+      if (id) {
+        rest++;
+        out.push(`  ${describe(el, id)}`);
       }
+    }
+  }
+  if (rest) out.push(`(above are ${rest} controls outside any question)`);
 
-      const clicky = options.filter(o =>
-        o.tagName === 'BUTTON' || o.tagName === 'INPUT' || o.getAttribute('role') === 'button' ||
-        o.getAttribute('draggable') === 'true' || o.hasAttribute('tabindex') ||
-        ['radio', 'checkbox', 'option'].includes(o.getAttribute('role')));
-      if (clicky.length) options = clicky;
-      else options = options.filter(o => !options.some(x => x !== o && o.contains(x)));
+  const main = document.querySelector('main, [role=main], article, form') || document.body;
+  const text = cfg.includeText ? cut((main.innerText || '').replace(/\n{3,}/g, '\n\n').trim(), cfg.maxText) : '';
+  return { controls: out, text, images: [], sig: '', optionCount: 0 };
+},
+async typeInto(el, text, atEnd, replace) {
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return typeIntoInput(el, text);
+  return insertEditable(el, text, atEnd, replace);
+},
+async replace(el, id, value, hint) {
+  if (!el) return false;
+  if (el.isContentEditable) return fillRunInEditable(el, value, hint);
+  if (/_{2,}/.test(el.value || '')) {
+    const cur = el.value;
+    const m = cur.match(/_{2,}/);
+    el.value = cur.slice(0, m.index) + value + cur.slice(m.index + m[0].length);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+  setNative(el, value);
+  return true;
+}
 
-      const seen = new Set();
-      options = options.filter(o => {
-        const k = norm(optionText(o));
-        if (!k || seen.has(k)) return false;
-        seen.add(k);
-        return true;
+};
+
+const docsAdapter = {
+id: 'docs', label: 'Google Docs', iconName: 'doc',
+pace: { before: 25, after: 55 },
+note: 'Reads the entire document and fills the ____ gaps in place; only material that is not already there gets appended.',
+noIdActions: ['insert', 'type', 'replace'],
+scan() {
+const ed = docEditor();
+const out = [];
+if (ed) {
+const node = docTarget();
+if (node) node.setAttribute('data-vpp', 1);
+idMap.set('1', node || ed);
+const body = docText();
+const preview = body ?  preview="${cut(body.replace(/\s+/g, ' '), 320)}" : ' preview="(not read yet)"';
+out.push([1] document-body label="Document body" (${(body.match(/\S+/g) || []).length} words, ${editable() ? 'editable' : 'read-only'})${preview});
+
+    const blanks = docBlanks();
+    if (blanks.length) {
+      out.push(`BLANKS: ${blanks.length} fill-in-the-blank gap(s) marked ____ below. Each one gets a "replace" step: id B1…B${blanks.length}, in order, value = only the missing words. Do not retype their sentences.`);
+      blanks.slice(0, 80).forEach((b, i) => {
+        out.push(`  [B${i + 1}] context="${cut(b.raw.replace(/\s+/g, ' ').trim(), 200)}"`);
       });
-
-      for (const el of options.slice(0, 12)) {
-        const tag = add(el);
-        if (tag) out.push(`${tag} option ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-      }
-
-      const fields = [...document.querySelectorAll('input[type=text], input:not([type]), textarea, [contenteditable=true]')]
-        .filter(el => visible(el) && !host?.contains(el) && !seen.has(el) && !options.includes(el))
-        .slice(0, 2);
-      for (const el of fields) {
-        const tag = add(el);
-        if (tag) out.push(`${tag} field ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-      }
-
-      for (const el of advancers.slice(0, 3)) {
-        const tag = add(el);
-        if (tag) out.push(`${tag} advance ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-      }
-      for (const el of [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [class*="target" i]')].filter(el => visible(el) && !host?.contains(el)).slice(0, 6)) {
-        const tag = add(el);
-        if (tag) out.push(`${tag} drop-zone ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-      }
-
-      return {
-        controls: out,
-        text: cfg.includeText ? cut(q, 900) : '',
-        images: [],
-        sig: norm(q) + '|' + options.length + '|' + fields.length,
-        optionCount: options.length,
-        hasQuestion: !!q
-      };
-    },
-    async images(scope) {
-      const box = scope?.querySelector?.('[class*="question" i], [data-testid*="question" i]') || document;
-      return collectImages(box, 2);
-    },
-    async typeInto(el, text, atEnd, replace) {
-      if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
-      return typeIntoInput(el, text);
-    },
-    async replace(el, id, value, hint) {
-      if (!el) return false;
-      if (el.isContentEditable) return fillRunInEditable(el, value, hint);
-      setNative(el, value);
-      return true;
     }
-  };
+  }
+  let n = 1;
+  for (const el of document.querySelectorAll('#docs-toolbar [role=button][aria-label], [role=combobox][aria-label]')) {
+    if (n >= 30 || host?.contains(el) || !visible(el)) continue;
+    n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
+  }
+  const text = cfg.includeText ? cut(docText().replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000)) : '';
+  return { controls: out, text, images: [], sig: '', optionCount: 0 };
+},
+deepText: docTextDeep,
+images: docImages,
+writable(el) { return !el || !!el.closest('.kix-appview-editor, .kix-appview, #docs-editor, .docs-editor-container'); },
+async typeInto(el, text, atEnd) { return docsInsert(text, atEnd); },
+async replace(el, id, value, hint) { return docReplaceBlank(id, value, hint); },
+async format(action, value, prev) { return docsFormat(action, value, prev); },
+readBack() { return docText(); }
 
-  function looksLikeQuiz() {
-    const heads = [...document.querySelectorAll('h1, h2, [role=heading], [class*="question" i], [class*="prompt" i]')]
-      .filter(el => visible(el) && !host?.contains(el));
-    if (!heads.length) return false;
-    const q = heads.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0];
-    if (!q || (q.innerText || '').trim().length < 8) return false;
+};
 
-    const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
-    const opts = cands.filter(el => {
+const slidesAdapter = {
+id: 'slides', label: 'Google Slides', iconName: 'type',
+note: 'Click into a text box to enter edit mode, then type over its contents.',
+scan() {
+const out = []; let n = 0;
+for (const el of document.querySelectorAll('[contenteditable="true"], .sketchy-text-content')) {
+if (host?.contains(el) || !visible(el) || n >= 20) continue;
+n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
+out.push(${describe(el, n)} — active text box);
+}
+for (const el of document.querySelectorAll('input, [role=button][aria-label]')) {
+if (host?.contains(el) || !visible(el) || n >= 40) continue;
+n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
+}
+const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
+const text = cfg.includeText ? cut((box?.innerText || '').trim(), cfg.maxText) : '';
+return { controls: out, text, images: [], sig: '', optionCount: 0 };
+},
+async images() {
+const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
+return collectImages(box || document, 2);
+},
+async typeInto(el, text, atEnd, replace) {
+if (!el.isContentEditable) {
+el.click();
+await sleep(160);
+const box = document.querySelector('.sketchy-text-content[contenteditable="true"], [contenteditable="true"]');
+if (box) el = box;
+}
+return insertEditable(el, text, atEnd, replace);
+},
+async replace(el, id, value, hint) {
+if (!el) return false;
+return fillRunInEditable(el, value, hint);
+}
+};
+
+const sheetsAdapter = {
+id: 'sheets', label: 'Google Sheets', iconName: 'type', fast: true,
+pace: { before: 35, after: 50 },
+note: 'Canvas grid — the formula bar is the write target, Enter commits.',
+scan() {
+const bar = document.querySelector('#t-formula-bar-input, .waffle-name-box');
+const out = []; let n = 0;
+if (bar) { n++; bar.setAttribute('data-vpp', 1); idMap.set('1', bar); out.push('[1] input label="Formula bar" — cell value entry'); }
+for (const el of document.querySelectorAll('[role=button][aria-label], [role=combobox]')) {
+if (host?.contains(el) || !visible(el) || n >= 30) continue;
+n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
+}
+return { controls: out, text: '', images: [], sig: '', optionCount: 0 };
+},
+async typeInto(el, text) {
+el.focus();
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text);
+el.dispatchEvent(new Event('input', { bubbles: true }));
+el.dispatchEvent(new Event('change', { bubbles: true }));
+keyOn(el, 'Enter', 'Enter', 13, false);
+}
+};
+
+const Q_BLOCK = '.freebirdFormviewerViewItemsItemItem, [role=listitem]';
+
+function questionTitle(block) {
+if (!block) return '';
+const t = block.querySelector(
+'[role=heading], .freebirdFormviewerViewItemsItemItemTitle, .M7eMe, .freebirdFormviewerViewItemsItemTitleContainer'
+);
+if (t) {
+const s = (t.innerText || '').replace(/\s+/g, ' ').trim();
+if (s) return s;
+}
+const line = (block.innerText || '').split('\n').map(x => x.trim())
+.find(x => x && !/^(your answer|*|required|optional)$/i.test(x));
+return line || '';
+}
+
+function answerKey(block) {
+const lines = (block?.innerText || '').split('\n').map(x => x.trim());
+const i = lines.findIndex(x => /^correct answers?\s*:?$/i.test(x.replace(/[\s.:]+$/, '')));
+if (i < 0) return [];
+const multi = /answers/i.test(lines[i]);
+const out = [];
+for (let j = i + 1; j < lines.length && out.length < 12; j++) {
+const v = lines[j];
+if (!v) { if (out.length) break; } else {
+out.push(v);
+if (!multi) break;
+}
+}
+return out;
+}
+
+function choiceControls(block) {
+const map = new Map();
+const raw = [...block.querySelectorAll('input[type=checkbox], [role=checkbox]')].filter(visible);
+for (const el of raw) {
+const k = norm(optionText(el));
+if (!k) continue;
+const prev = map.get(k);
+if (!prev) { map.set(k, el); continue; }
+if (prev.tagName === 'INPUT' && el.tagName !== 'INPUT') map.set(k, el);
+}
+return map;
+}
+
+const formsAdapter = {
+id: 'forms', label: 'Google Forms', iconName: 'doc', fast: true,
+pace: { before: 25, after: 40 },
+note: 'One block per question: a Q line carrying the question text and its option count, then its controls with option text.',
+scan() {
+idMap = new Map();
+const out = []; let n = 0;
+for (const el of document.querySelectorAll('[data-vpp]')) {
+const v = Number(el.getAttribute('data-vpp'));
+if (v > n) n = v;
+}
+const add = el => {
+if (!el || host?.contains(el) || !visible(el)) return null;
+let id = el.getAttribute('data-vpp');
+if (!id) {
+if (n >= cfg.maxElements) return null;
+n++; id = String(n); el.setAttribute('data-vpp', id);
+}
+idMap.set(id, el);
+return id;
+};
+
+  const seen = new Set();
+  let qi = 0;
+
+  for (const b of this.blocks()) {
+    qi++;
+    const q = questionTitle(b);
+    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
+    const multi = boxes > 1;
+    const hasImg = !!b.querySelector('img');
+    const key = answerKey(b);
+    out.push(
+      `Q${qi} question="${cut(q || '(untitled question)', 220)}"` +
+      `${multi ? ` multi(${boxes})` : ''}${hasImg ? ' IMAGE' : ''}` +
+      `${key.length ? ` answers="${cut(key.join(' | '), 160)}"` : ''}`
+    );
+
+    const raw = [...b.querySelectorAll(SEL)].filter(el => !seen.has(el) && !host?.contains(el) && visible(el));
+    const picked = [];
+    const byOpt = new Map();
+    for (const el of raw) {
+      if (!isChoiceEl(el)) { picked.push(el); continue; }
+      const k = norm(optionText(el)) || ('#' + picked.length);
+      const at = byOpt.get(k);
+      if (at === undefined) { byOpt.set(k, picked.length); picked.push(el); }
+      else if (picked[at].tagName === 'INPUT' && el.tagName !== 'INPUT') picked[at] = el;
+    }
+
+    for (const el of picked) {
+      seen.add(el);
+      const id = add(el);
+      if (id) out.push(`  ${describe(el, id)}`);
+    }
+  }
+
+  let rest = 0;
+  for (const el of document.querySelectorAll(SEL)) {
+    if (!seen.has(el)) {
+      const id = add(el);
+      if (id) {
+        rest++;
+        out.push(`  ${describe(el, id)}`);
+      }
+    }
+  }
+  if (rest) out.push(`(above are ${rest} controls outside any question)`);
+
+  const main = document.querySelector('[role=main], .freebirdFormviewerViewFormContent');
+  const full = (main?.innerText || '').trim();
+  const graded = /^correct answers?:?$/im.test(full);
+  const text = cfg.includeText ? cut(full, Math.max(cfg.maxText, 16000)) : '';
+  return { controls: out, text, images: [], sig: '', optionCount: 0, graded };
+},
+async images(scope) {
+  if (!cfg.includeImages || !scope) return [];
+  const blocks = [...scope.querySelectorAll(Q_BLOCK)];
+  const out = [];
+  for (let i = 0; i < blocks.length && out.length < 24; i++) {
+    const b = blocks[i];
+    if (b.querySelector('img')) {
+      const q = questionTitle(b).slice(0, 100);
+      for (const f of await collectImages(b, 2)) {
+        out.push({ ...f, alt: `image attached to Q${i + 1} "${q}" — ${f.alt}`.trim() });
+      }
+    }
+  }
+  return out;
+},
+blocks() {
+  return [...document.querySelectorAll(Q_BLOCK)].filter(x => !host?.contains(x));
+},
+async typeInto(el, text, atEnd, replace) {
+  if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
+  return setNative(el, text);
+},
+async replace(el, id, value, hint) {
+  if (!el) return false;
+  if (el.isContentEditable) return fillRunInEditable(el, value, hint);
+  setNative(el, value);
+  return true;
+}
+
+};
+
+/* ── live quiz engine ── */
+const QUIZ_HOSTS = [
+'wayground.com', 'quizizz.com', 'kahoot.it', 'create.kahoot.it',
+'blooket.com', 'play.blooket.com', 'gimkit.com', 'quizlet.com', 'classroom-screen.com',
+'quizizz.ai', 'splashlearn.com', 'prodigygame.com', 'ixl.com', 'edpuzzle.com',
+'nearpod.com', 'peardeck.com', 'socrative.com', 'formative.com', 'thatquiz.org'
+];
+
+const OPTION_SEL = [
+'button', '[role=button]', '[role=option]', '[role=radio]', '[role=checkbox]',
+'label', 'li[tabindex]', 'input[type=radio]', 'input[type=checkbox]',
+'[data-testid*="answer" i]', '[data-testid*="option" i]',
+'[data-cy*="answer" i]', '[data-cy*="option" i]',
+'[class*="answer" i]', '[class*="option" i]', '[class*="choice" i]'
+].join(',');
+
+const ADVANCE_RE = /^(next|continue|submit|check|skip|done|enter|go on|submit answer|check answer|next question|continue quiz|finish|turn in|hand in)$/i;
+
+const quizAdapter = {
+id: 'quiz', label: 'Live quiz', iconName: 'play', auto: true,
+pace: { before: 80, after: 100 },
+paceFor() { return { before: 80, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
+note: 'One question at a time. Options are listed as "option" and a text answer box as "field". Answer, then advance if an advance control is listed.',
+scan() {
+idMap = new Map();
+const out = []; let n = 0;
+const add = el => {
+if (!el || host?.contains(el) || !visible(el)) return null;
+n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
+return [${n}];
+};
+
+  const qEl = [...document.querySelectorAll(
+    '[data-testid*="question" i], [class*="question" i], [class*="prompt" i], h1, h2, [role=heading]'
+  )].filter(el => visible(el) && !host?.contains(el))
+    .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || null;
+  const q = (qEl?.innerText || '').trim().slice(0, 500);
+  if (qEl) { const tag = add(qEl); if (tag) out.push(`${tag} question-text text="${cut(q, 400)}"`); }
+
+  const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
+  let options = [], advancers = [];
+
+  for (const el of cands) {
+    const skip = el === qEl || (qEl && el.contains(qEl)) || host?.contains(el);
+    if (!skip) {
       const t = optionText(el).trim();
-      return t && t.length < 200 && !ADVANCE_RE.test(t);
-    });
-    if (opts.length < 2 || opts.length > 12) return false;
-
-    const textFields = [...document.querySelectorAll('input[type=text], textarea')].filter(el => visible(el) && !host?.contains(el)).length;
-    return textFields <= 2;
-  }
-
-  function pickAdapter() {
-    const h = location.hostname.replace(/^www\./, '');
-    const p = location.pathname;
-    if (h === 'docs.google.com') {
-      if (p.startsWith('/document')) return docsAdapter;
-      if (p.startsWith('/presentation')) return slidesAdapter;
-      if (p.startsWith('/spreadsheets')) return sheetsAdapter;
-      if (p.startsWith('/forms')) return formsAdapter;
+      if (ADVANCE_RE.test(t) || ADVANCE_RE.test((el.getAttribute('aria-label') || '').trim())) {
+        advancers.push(el);
+      } else if (t && t.length <= 200) {
+        options.push(el);
+      }
     }
-    if (QUIZ_HOSTS.some(x => h === x || h.endsWith('.' + x))) return quizAdapter;
-    if (looksLikeQuiz()) return quizAdapter;
-    return genericAdapter;
-  }
-  let adapter = genericAdapter;
-
-  const isIdless = s => !!adapter.noIdActions?.includes(s.action) && !idMap.get(String(s.id));
-  const hasRunOptions = () => !!adapter.blocks || adapter.id === 'docs';
-
-  /* ═══════════════════════ coverage ═══════════════════════ */
-  function uncovered() {
-    if (!adapter.blocks) return [];
-    const used = new Set(steps.map(s => String(s.id)));
-    return adapter.blocks().filter(b => {
-      const ids = [...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id);
-      return ids.length > 0 && !ids.some(id => used.has(id));
-    });
   }
 
-  function answered() {
-    if (!adapter.blocks) return null;
-    return { total: adapter.blocks().length, left: uncovered().length };
+  const clicky = options.filter(o =>
+    o.tagName === 'BUTTON' || o.tagName === 'INPUT' || o.getAttribute('role') === 'button' ||
+    o.getAttribute('draggable') === 'true' || o.hasAttribute('tabindex') ||
+    ['radio', 'checkbox', 'option'].includes(o.getAttribute('role')));
+  if (clicky.length) options = clicky;
+  else options = options.filter(o => !options.some(x => x !== o && o.contains(x)));
+
+  const seen = new Set();
+  options = options.filter(o => {
+    const k = norm(optionText(o));
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
+  for (const el of options.slice(0, 12)) {
+    const tag = add(el);
+    if (tag) out.push(`${tag} option ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
   }
 
-  async function topUp(ctx) {
-    const left = uncovered();
-    if (!left.length) return;
-    const listing = left.slice(0, 60).map(b => {
-      const q = adapter.id === 'forms' ? questionTitle(b) : questionFor(b.querySelector(SEL));
-      const key = answerKey(b);
-      const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
-      const ctl = [...idMap.entries()].filter(([, el]) => b.contains(el))
-        .map(([id, el]) => `${id}=${describe(el, id).replace(/^\[\d+\]\s*/, '')}`).join('\n   ');
-      return `Q "${cut(q || (b.innerText || '').trim().split('\n')[0], 180)}"${boxes > 1 ? ` multi(${boxes})` : ''}${key.length ? ` answers="${key.join(' | ')}"` : ''}\n   ${ctl}`;
-    }).join('\n');
+  const fields = [...document.querySelectorAll('input[type=text], input:not([type]), textarea, [contenteditable=true]')]
+    .filter(el => visible(el) && !host?.contains(el) && !seen.has(el) && !options.includes(el))
+    .slice(0, 2);
+  for (const el of fields) {
+    const tag = add(el);
+    if (tag) out.push(`${tag} field ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+  }
 
-    const extra = await callModel(`${ctx}
+  for (const el of advancers.slice(0, 3)) {
+    const tag = add(el);
+    if (tag) out.push(`${tag} advance ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+  }
+  for (const el of [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [class*="target" i]')].filter(el => visible(el) && !host?.contains(el)).slice(0, 6)) {
+    const tag = add(el);
+    if (tag) out.push(`${tag} drop-zone ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+  }
+
+  return {
+    controls: out,
+    text: cfg.includeText ? cut(q, 900) : '',
+    images: [],
+    sig: norm(q) + '|' + options.length + '|' + fields.length,
+    optionCount: options.length,
+    hasQuestion: !!q
+  };
+},
+async images(scope) {
+  const box = scope?.querySelector?.('[class*="question" i], [data-testid*="question" i]') || document;
+  return collectImages(box, 2);
+},
+async typeInto(el, text, atEnd, replace) {
+  if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
+  return typeIntoInput(el, text);
+},
+async replace(el, id, value, hint) {
+  if (!el) return false;
+  if (el.isContentEditable) return fillRunInEditable(el, value, hint);
+  setNative(el, value);
+  return true;
+}
+
+};
+
+function looksLikeQuiz() {
+const heads = [...document.querySelectorAll('h1, h2, [role=heading], [class*="question" i], [class*="prompt" i]')]
+.filter(el => visible(el) && !host?.contains(el));
+if (!heads.length) return false;
+const q = heads.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0];
+if (!q || (q.innerText || '').trim().length < 8) return false;
+
+const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
+const opts = cands.filter(el => {
+  const t = optionText(el).trim();
+  return t && t.length < 200 && !ADVANCE_RE.test(t);
+});
+if (opts.length < 2 || opts.length > 12) return false;
+
+const textFields = [...document.querySelectorAll('input[type=text], textarea')].filter(el => visible(el) && !host?.contains(el)).length;
+return textFields <= 2;
+
+}
+
+function pickAdapter() {
+const h = location.hostname.replace(/^www./, '');
+const p = location.pathname;
+if (h === 'docs.google.com') {
+if (p.startsWith('/document')) return docsAdapter;
+if (p.startsWith('/presentation')) return slidesAdapter;
+if (p.startsWith('/spreadsheets')) return sheetsAdapter;
+if (p.startsWith('/forms')) return formsAdapter;
+}
+if (QUIZ_HOSTS.some(x => h === x || h.endsWith('.' + x))) return quizAdapter;
+if (looksLikeQuiz()) return quizAdapter;
+return genericAdapter;
+}
+let adapter = genericAdapter;
+
+const isIdless = s => !!adapter.noIdActions?.includes(s.action) && !idMap.get(String(s.id));
+const hasRunOptions = () => !!adapter.blocks || adapter.id === 'docs';
+
+/* ═══════════════════════ coverage ═══════════════════════ */
+function uncovered() {
+if (!adapter.blocks) return [];
+const used = new Set(steps.map(s => String(s.id)));
+return adapter.blocks().filter(b => {
+const ids = [...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id);
+return ids.length > 0 && !ids.some(id => used.has(id));
+});
+}
+
+function answered() {
+if (!adapter.blocks) return null;
+return { total: adapter.blocks().length, left: uncovered().length };
+}
+
+async function topUp(ctx) {
+const left = uncovered();
+if (!left.length) return;
+const listing = left.slice(0, 60).map(b => {
+const q = adapter.id === 'forms' ? questionTitle(b) : questionFor(b.querySelector(SEL));
+const key = answerKey(b);
+const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
+const ctl = [...idMap.entries()].filter(([, el]) => b.contains(el))
+.map(([id, el]) => ${id}=${describe(el, id).replace(/^\[\d+\]\s*/, '')}).join('\n   ');
+return Q "${cut(q || (b.innerText || '').trim().split('\n')[0], 180)}"${boxes > 1 ?  multi(${boxes}): ''}${key.length ? answers="${key.join(' | ')}" : ''}\n   ${ctl};
+}).join('\n');
+
+const extra = await callModel(`${ctx}
 
 Already planned:
-${steps.map(s => `${s.action} ${s.label || s.id}`).join(', ')}
+${steps.map(s => ${s.action} ${s.label || s.id}).join(', ')}
 
 These questions still have NO step. Answer each of them specifically, ticking every correct option on multi questions. Return a plan containing ONLY steps for them, covering all of them:
 ${listing}`, lastImages);
 
-    const have = new Set(steps.map(s => String(s.id)));
-    for (const s of extra.steps || []) {
-      if (s && s.action && !have.has(String(s.id))) { steps.push(s); have.add(String(s.id)); }
-    }
-    sanitizeSteps();
-  }
+const have = new Set(steps.map(s => String(s.id)));
+for (const s of extra.steps || []) {
+  if (s && s.action && !have.has(String(s.id))) { steps.push(s); have.add(String(s.id)); }
+}
+sanitizeSteps();
 
-  /* ═══════════════════════ ui ═══════════════════════ */
-  function makeRoot() {
-    root = {
-      get isConnected() { return !!host && host.isConnected; },
-      getElementById: id => host.querySelector('#' + id),
-      querySelector: s => host.querySelector(s),
-      querySelectorAll: s => host.querySelectorAll(s),
-      appendChild: n => host.appendChild(n)
-    };
-  }
+}
 
-  function build() {
-    if (host && host.isConnected) return;
-    host = document.createElement('div');
-    host.className = 'vpp-root';
-    makeRoot();
+/* ═══════════════════════ ui ═══════════════════════ */
+function makeRoot() {
+root = {
+get isConnected() { return !!host && host.isConnected; },
+getElementById: id => host.querySelector('#' + id),
+querySelector: s => host.querySelector(s),
+querySelectorAll: s => host.querySelectorAll(s),
+appendChild: n => host.appendChild(n)
+};
+}
 
-    if (!document.getElementById('vpp-style')) {
-      const st = document.createElement('style');
-      st.id = 'vpp-style';
-      st.textContent = CSS;
-      (document.head || document.documentElement).appendChild(st);
-    }
+function build() {
+if (host && host.isConnected) return;
+host = document.createElement('div');
+host.className = 'vpp-root';
+makeRoot();
 
-    panel = document.createElement('div');
-    panel.className = 'wrap vpp-glass';
-    panel.style.display = 'none';
-    setHTML(panel, `
-      <header>
-        <div class="mark">${LOGO}</div>
-        <div class="hd"><b>Page Pilot</b><span id="ctx">Ctrl+Alt+P · Esc closes</span></div>
-        <button class="ico" id="gear" title="Settings">${icon('settings')}</button>
-        <button class="ico" id="close" title="Close">${icon('x')}</button>
-      </header>
-      <div class="scroll" id="body"></div>
-      <footer>
-        <div class="row">
-          <button class="btn go" id="approve" disabled>${icon('check')} Approve &amp; run</button>
-          <button class="btn ghost" id="deny" disabled>${icon('x')} Deny</button>
-        </div>
-        <div class="composer">
-          <textarea id="input" placeholder="Or describe the task… (Ctrl+Enter)"></textarea>
-          <button class="send" id="send" title="Send">${icon('send')}</button>
-        </div>
-      </footer>`);
-    host.appendChild(panel);
-    body = root.getElementById('body'); input = root.getElementById('input');
+if (!document.getElementById('vpp-style')) {
+  const st = document.createElement('style');
+  st.id = 'vpp-style';
+  st.textContent = CSS;
+  (document.head || document.documentElement).appendChild(st);
+}
 
-    autoPill = document.createElement('div');
-    autoPill.className = 'auto';
-    autoPill.style.display = 'none';
-    setHTML(autoPill, '<div class="spin"></div>');
-    host.appendChild(autoPill);
+panel = document.createElement('div');
+panel.className = 'wrap vpp-glass';
+panel.style.display = 'none';
+setHTML(panel, `
+  <header>
+    <div class="mark">${LOGO}</div>
+    <div class="hd"><b>Page Pilot</b><span id="ctx">Ctrl+Alt+P · Esc closes</span></div>
+    <button class="ico" id="gear" title="Settings">${icon('settings')}</button>
+    <button class="ico" id="close" title="Close">${icon('x')}</button>
+  </header>
+  <div class="scroll" id="body"></div>
+  <footer>
+    <div class="row">
+      <button class="btn go" id="approve" disabled>${icon('check')} Approve &amp; run</button>
+      <button class="btn ghost" id="deny" disabled>${icon('x')} Deny</button>
+    </div>
+    <div class="composer">
+      <textarea id="input" placeholder="Or describe the task… (Ctrl+Enter)"></textarea>
+      <button class="send" id="send" title="Send">${icon('send')}</button>
+    </div>
+  </footer>`);
+host.appendChild(panel);
+body = root.getElementById('body'); input = root.getElementById('input');
 
-    root.getElementById('close').onclick = close;
-    root.getElementById('gear').onclick = settings;
-    root.getElementById('approve').onclick = approve;
-    root.getElementById('deny').onclick = deny;
-    root.getElementById('send').onclick = () => ask(input.value.trim());
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(input.value.trim()); }
-      if (e.key === 'Escape') { e.stopPropagation(); close(); }
-    });
-    panel.addEventListener('pointermove', e => {
-      const b = e.target.closest?.('.btn');
-      if (!b) return;
-      const r = b.getBoundingClientRect();
-      b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
-      b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
-    });
-    drag(panel.querySelector('header'), panel);
-    document.documentElement.appendChild(host);
-    applyTheme();
-  }
+autoPill = document.createElement('div');
+autoPill.className = 'auto';
+autoPill.style.display = 'none';
+setHTML(autoPill, '<div class="spin"></div>');
+host.appendChild(autoPill);
 
-  let pillTimer = 0;
-  function showAuto() {
-    if (!autoPill) return;
-    clearTimeout(pillTimer);
-    if (!autoPill.firstElementChild) setHTML(autoPill, '<div class="spin"></div>');
-    autoPill.style.display = 'flex';
-  }
-  function hideAuto(delay = 0) {
-    clearTimeout(pillTimer);
-    pillTimer = setTimeout(() => { if (autoPill) autoPill.style.display = 'none'; }, delay);
-  }
+root.getElementById('close').onclick = close;
+root.getElementById('gear').onclick = settings;
+root.getElementById('approve').onclick = approve;
+root.getElementById('deny').onclick = deny;
+root.getElementById('send').onclick = () => ask(input.value.trim());
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(input.value.trim()); }
+  if (e.key === 'Escape') { e.stopPropagation(); close(); }
+});
+panel.addEventListener('pointermove', e => {
+  const b = e.target.closest?.('.btn');
+  if (!b) return;
+  const r = b.getBoundingClientRect();
+  b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+  b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+});
+drag(panel.querySelector('header'), panel);
+document.documentElement.appendChild(host);
+applyTheme();
 
-  function drag(handle, el) {
-    let sx, sy, ox, oy, on = false;
-    handle.addEventListener('pointerdown', e => {
-      if (e.target.closest('button')) return;
-      on = true; handle.classList.add('drag');
-      const r = el.getBoundingClientRect();
-      el.style.right = 'auto'; el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
-      sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
-      try { handle.setPointerCapture(e.pointerId); } catch {}
-    });
-    handle.addEventListener('pointermove', e => {
-      if (!on) return;
-      const w = el.offsetWidth, h = el.offsetHeight;
-      const maxL = Math.max(6, innerWidth - w - 6);
-      const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
-      const l = Math.min(Math.max(6, ox + e.clientX - sx), maxL);
-      const t = Math.min(Math.max(6, oy + e.clientY - sy), maxT);
-      el.style.left = l + 'px';
-      el.style.top = t + 'px';
-      pos = { left: l, top: t };
-    });
-    handle.addEventListener('pointerup', e => {
-      on = false; handle.classList.remove('drag');
-      try { handle.releasePointerCapture(e.pointerId); } catch {}
-      placePanel();
-      savePos();
-    });
-  }
+}
 
-  function toggle() {
-    try {
-      if (!host || !host.isConnected) {
-        dropGlass();
-        host = null; root = null; panel = null;
-        build();
-      }
-      panel.style.display === 'none' ? open() : close();
-    } catch (e) {
-      console.warn('[Page Pilot] toggle failed', e);
-    }
-  }
+let pillTimer = 0;
+function showAuto() {
+if (!autoPill) return;
+clearTimeout(pillTimer);
+if (!autoPill.firstElementChild) setHTML(autoPill, '<div class="spin"></div>');
+autoPill.style.display = 'flex';
+}
+function hideAuto(delay = 0) {
+clearTimeout(pillTimer);
+pillTimer = setTimeout(() => { if (autoPill) autoPill.style.display = 'none'; }, delay);
+}
 
-  function open() {
-    build();
-    adapter = pickAdapter();
-    reveal();
-    root.getElementById('ctx').textContent = `Ctrl+Alt+P · ${adapter.label}`;
-    if (!cfg.apiKey) return settings();
-    if (!steps.length && !busy) welcome();
-    input.focus();
-  }
+function drag(handle, el) {
+let sx, sy, ox, oy, on = false;
+handle.addEventListener('pointerdown', e => {
+if (e.target.closest('button')) return;
+on = true; handle.classList.add('drag');
+const r = el.getBoundingClientRect();
+el.style.right = 'auto'; el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
+sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
+try { handle.setPointerCapture(e.pointerId); } catch {}
+});
+handle.addEventListener('pointermove', e => {
+if (!on) return;
+const w = el.offsetWidth, h = el.offsetHeight;
+const maxL = Math.max(6, innerWidth - w - 6);
+const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
+const l = Math.min(Math.max(6, ox + e.clientX - sx), maxL);
+const t = Math.min(Math.max(6, oy + e.clientY - sy), maxT);
+el.style.left = l + 'px';
+el.style.top = t + 'px';
+pos = { left: l, top: t };
+});
+handle.addEventListener('pointerup', e => {
+on = false; handle.classList.remove('drag');
+try { handle.releasePointerCapture(e.pointerId); } catch {}
+placePanel();
+savePos();
+});
+}
 
-  function close() {
-    if (host) panel.style.display = 'none';
-    savePos();
-    abortAll();
-    setBusy(false);
-    clearMarks();
-    hideAuto(0);
-  }
+function toggle() {
+try {
+if (!host || !host.isConnected) {
+dropGlass();
+host = null; root = null; panel = null;
+build();
+}
+panel.style.display === 'none' ? open() : close();
+} catch (e) {
+console.warn('[Page Pilot] toggle failed', e);
+}
+}
 
-  const loading = msg => `
+function open() {
+build();
+adapter = pickAdapter();
+reveal();
+root.getElementById('ctx').textContent = Ctrl+Alt+P · ${adapter.label};
+if (!cfg.apiKey) return settings();
+if (!steps.length && !busy) welcome();
+input.focus();
+}
+
+function close() {
+if (host) panel.style.display = 'none';
+savePos();
+abortAll();
+setBusy(false);
+clearMarks();
+hideAuto(0);
+}
+
+const loading = msg => 
     <div class="load">
       <div class="load-top"><div class="spin"></div><span>${esc(msg)}</span></div>
       <div class="load-sub" id="loadsub"></div>
@@ -2240,15 +2339,15 @@ ${listing}`, lastImages);
       <div class="skel" style="width:91%"></div>
       <div class="skel" style="width:47%"></div>
       <div class="skel" style="width:74%"></div>
-    </div>`;
+    </div>;
 
-  function setStatus(msg) {
-    const el = body?.querySelector('#loadsub');
-    if (el) setHTML(el, msg ? `${icon('clock')} ${esc(msg)}` : '');
-  }
+function setStatus(msg) {
+const el = body?.querySelector('#loadsub');
+if (el) setHTML(el, msg ? ${icon('clock')} ${esc(msg)} : '');
+}
 
-  function welcome() {
-    setHTML(body, `
+function welcome() {
+setHTML(body, 
       <div class="empty">
         <div class="orb">${icon('search', 22)}</div>
         <p>Ready to read this page.</p>
@@ -2256,36 +2355,36 @@ ${listing}`, lastImages);
       </div>
       <div class="row" style="margin-top:16px">
         <button class="btn go" id="scan">${icon('search')} Scan page</button>
-      </div>`);
-    body.querySelector('#scan').onclick = () => ask('');
-    buttons(false);
-  }
+      </div>);
+body.querySelector('#scan').onclick = () => ask('');
+buttons(false);
+}
 
-  const buttons = on => {
-    if (!root) return;
-    root.getElementById('approve').disabled = !on || checks.some(c => !c.ok);
-    root.getElementById('deny').disabled = !on;
-  };
+const buttons = on => {
+if (!root) return;
+root.getElementById('approve').disabled = !on || checks.some(c => !c.ok);
+root.getElementById('deny').disabled = !on;
+};
 
-  /* ═══════════════════════ settings ═══════════════════════ */
-  let draft = null;
+/* ═══════════════════════ settings ═══════════════════════ */
+let draft = null;
 
-  const TABS = [
-    ['main', 'Main'],
-    ['forms', 'Forms'],
-    ['wayground', 'Wayground'],
-    ['ui', 'UI']
-  ];
+const TABS = [
+['main', 'Main'],
+['forms', 'Forms'],
+['wayground', 'Wayground'],
+['ui', 'UI']
+];
 
-  function slider(id, label, value, min, max, step, suffix) {
-    const pct = Math.round(((value - min) / (max - min)) * 100);
-    return `<label class="f">${label}<span class="num" id="${id}v">${value}${suffix}</span></label>
-      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${pct}%">`;
-  }
+function slider(id, label, value, min, max, step, suffix) {
+const pct = Math.round(((value - min) / (max - min)) * 100);
+return <label class="f">${label}<span class="num" id="${id}v">${value}${suffix}</span></label>
+      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${pct}%">;
+}
 
-  function sectionHTML(name) {
-    if (name === 'main') {
-      return `
+function sectionHTML(name) {
+if (name === 'main') {
+return 
         <label class="f">Gemini API key</label>
         <input type="password" id="k" placeholder="AIza…" value="${esc(draft.apiKey)}">
         <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
@@ -2296,1547 +2395,1645 @@ ${listing}`, lastImages);
         <div class="hint">0 types instantly. Above 20 it types character by character.</div>
         <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
         <label class="chk"><input type="checkbox" id="i" ${draft.includeImages ? 'checked' : ''}> Send images (vision)</label>
-        <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second model review pass (2× requests)</label>`;
-    }
+        <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second model review pass (2× requests)</label>;
+}
 
-    if (name === 'forms') {
-      return `
-        <label class="chk"><input type="checkbox" id="sa" ${draft.silentAnswers ? 'checked' : ''}> Silent answers — tint the correct ones grey, skip the chatter</label>
-        <div class="hint">Only the corner spinner shows, and nothing is submitted.</div>
-        <label class="chk"><input type="checkbox" id="as" ${draft.autoSubmit ? 'checked' : ''}> Auto-submit on Approve</label>
-        <div class="hint">Ctrl+Alt+- never submits. Only the Approve button can, and only when silent answers is off.</div>
-        <div class="hint" style="margin-top:4px">Multi-select questions are reconciled against the printed key after the run: only the listed options stay ticked, everything else is cleared.</div>`;
-    }
+if (name === 'forms') {
+  return `
+    <label class="chk"><input type="checkbox" id="sa" ${draft.silentAnswers ? 'checked' : ''}> Silent answers — tint the correct ones grey, skip the chatter</label>
+    <div class="hint">Only the corner spinner shows, and nothing is submitted.</div>
+    <label class="chk"><input type="checkbox" id="as" ${draft.autoSubmit ? 'checked' : ''}> Auto-submit on Approve</label>
+    <div class="hint">Ctrl+Alt+- never submits. Only the Approve button can, and only when silent answers is off.</div>
+    <div class="hint" style="margin-top:4px">Multi-select questions are reconciled against the printed key after the run: only the listed options stay ticked, everything else is cleared.</div>`;
+}
 
-    if (name === 'wayground') {
-      return `
-        <label class="chk"><input type="checkbox" id="a" ${draft.autoRounds ? 'checked' : ''}> Auto-advance through rounds</label>
-        <div class="hint">Answers, waits for the next question, answers again. Also covers Quizizz, Kahoot, Blooket, Gimkit and the rest.</div>
-        ${slider('qd', 'Pause after answering', draft.quizDelay, 0, 900, 20, ' ms')}
-        <div class="hint">Longer gives slow quizzes time to register the click before it moves on.</div>`;
-    }
+if (name === 'wayground') {
+  return `
+    <label class="chk"><input type="checkbox" id="a" ${draft.autoRounds ? 'checked' : ''}> Auto-advance through rounds</label>
+    <div class="hint">Answers, waits for the next question, answers again. Also covers Quizizz, Kahoot, Blooket, Gimkit and the rest.</div>
+    ${slider('qd', 'Pause after answering', draft.quizDelay, 0, 900, 20, ' ms')}
+    <div class="hint">Longer gives slow quizzes time to register the click before it moves on.</div>`;
+}
 
-    return `
-      <label class="f">Appearance</label>
-      <div class="seg">
-        <button data-theme="glass" class="${draft.theme === 'glass' ? 'on' : ''}"><span class="sw glass"></span>Glass</button>
-        <button data-theme="dark" class="${draft.theme === 'dark' ? 'on' : ''}"><span class="sw dark"></span>Dark</button>
-      </div>
-      <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
-      <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
-      <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
-      <div class="hint">The panel remembers where you left it, on every site.</div>`;
-  }
+return `
+  <label class="f">Appearance</label>
+  <div class="seg">
+    <button data-theme="glass" class="${draft.theme === 'glass' ? 'on' : ''}"><span class="sw glass"></span>Glass</button>
+    <button data-theme="dark" class="${draft.theme === 'dark' ? 'on' : ''}"><span class="sw dark"></span>Dark</button>
+  </div>
+  <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
+  <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
+  <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
+  <div class="hint">The panel remembers where you left it, on every site.</div>`;
 
-  function wireSection(name) {
-    const bind = (id, key, kind) => {
-      const el = body.querySelector('#' + id);
-      if (!el) return;
-      el.addEventListener(kind === 'check' ? 'change' : 'input', () => {
-        draft[key] = kind === 'check' ? el.checked : Number(el.value);
-        if (kind !== 'check') {
-          const v = body.querySelector('#' + id + 'v');
-          if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
-          el.style.setProperty('--p', Math.round((el.value / el.max) * 100) + '%');
-        }
-        if (key === 'motion') {
-          cfg.motion = draft.motion;
-          store.write(cfg);
-          applyTheme();
-        }
-      });
+}
+
+function wireSection(name) {
+const bind = (id, key, kind) => {
+const el = body.querySelector('#' + id);
+if (!el) return;
+el.addEventListener(kind === 'check' ? 'change' : 'input', () => {
+draft[key] = kind === 'check' ? el.checked : Number(el.value);
+if (kind !== 'check') {
+const v = body.querySelector('#' + id + 'v');
+if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
+el.style.setProperty('--p', Math.round((el.value / el.max) * 100) + '%');
+}
+if (key === 'motion') {
+cfg.motion = draft.motion;
+store.write(cfg);
+applyTheme();
+}
+});
+};
+
+const text = (id, key) => {
+  const el = body.querySelector('#' + id);
+  if (el) el.addEventListener('input', () => { draft[key] = el.value; });
+};
+
+if (name === 'main') {
+  text('k', 'apiKey');
+  bind('s', 'typeSpeed', 'range');
+  bind('t', 'includeText', 'check');
+  bind('i', 'includeImages', 'check');
+  bind('r', 'review', 'check');
+} else if (name === 'forms') {
+  bind('sa', 'silentAnswers', 'check');
+  bind('as', 'autoSubmit', 'check');
+} else if (name === 'wayground') {
+  bind('a', 'autoRounds', 'check');
+  bind('qd', 'quizDelay', 'range');
+} else {
+  bind('mo', 'motion', 'check');
+  body.querySelectorAll('[data-theme]').forEach(b => {
+    b.onclick = () => {
+      draft.theme = b.dataset.theme;
+      cfg.theme = draft.theme;
+      store.write(cfg);
+      applyTheme();
+      body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
     };
+  });
+  const reset = body.querySelector('#reset');
+  if (reset) reset.onclick = () => {
+    const keepKey = draft.apiKey;
+    draft = { ...DEFAULTS, apiKey: keepKey };
+    cfg = { ...draft };
+    store.write(cfg);
+    applyTheme();
+    setTab('main');
+    toast('Settings reset');
+  };
+}
 
-    const text = (id, key) => {
-      const el = body.querySelector('#' + id);
-      if (el) el.addEventListener('input', () => { draft[key] = el.value; });
-    };
+}
 
-    if (name === 'main') {
-      text('k', 'apiKey');
-      bind('s', 'typeSpeed', 'range');
-      bind('t', 'includeText', 'check');
-      bind('i', 'includeImages', 'check');
-      bind('r', 'review', 'check');
-    } else if (name === 'forms') {
-      bind('sa', 'silentAnswers', 'check');
-      bind('as', 'autoSubmit', 'check');
-    } else if (name === 'wayground') {
-      bind('a', 'autoRounds', 'check');
-      bind('qd', 'quizDelay', 'range');
-    } else {
-      bind('mo', 'motion', 'check');
-      body.querySelectorAll('[data-theme]').forEach(b => {
-        b.onclick = () => {
-          draft.theme = b.dataset.theme;
-          cfg.theme = draft.theme;
-          store.write(cfg);
-          applyTheme();
-          body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
-        };
-      });
-      const reset = body.querySelector('#reset');
-      if (reset) reset.onclick = () => {
-        const keepKey = draft.apiKey;
-        draft = { ...DEFAULTS, apiKey: keepKey };
-        cfg = { ...draft };
-        store.write(cfg);
-        applyTheme();
-        setTab('main');
-        toast('Settings reset');
-      };
-    }
-  }
+let toastTimer = 0;
+function toast(msg) {
+if (!panel) return;
+let t = panel.querySelector('.toast');
+if (!t) {
+t = document.createElement('div');
+t.className = 'toast';
+t.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;' +
+'padding:7px 14px;border-radius:999px;background:#fff;color:#0d0f16;font:600 11px/1 inherit;' +
+'box-shadow:0 8px 24px rgba(0,0,0,.5);animation:vppStepIn .2s;pointer-events:none';
+panel.appendChild(t);
+}
+t.textContent = msg;
+clearTimeout(toastTimer);
+toastTimer = setTimeout(() => t.remove(), 1600);
+}
 
-  let toastTimer = 0;
-  function toast(msg) {
-    if (!panel) return;
-    let t = panel.querySelector('.toast');
-    if (!t) {
-      t = document.createElement('div');
-      t.className = 'toast';
-      t.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;' +
-        'padding:7px 14px;border-radius:999px;background:#fff;color:#0d0f16;font:600 11px/1 inherit;' +
-        'box-shadow:0 8px 24px rgba(0,0,0,.5);animation:vppStepIn .2s;pointer-events:none';
-      panel.appendChild(t);
-    }
-    t.textContent = msg;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.remove(), 1600);
-  }
+function setTab(name) {
+const tabs = [...body.querySelectorAll('.tab')];
+const i = tabs.findIndex(t => t.dataset.tab === name);
+if (i < 0) return;
+tabs.forEach((t, k) => t.classList.toggle('on', k === i));
+const bar = body.querySelector('.tabs');
+if (bar) bar.style.setProperty('--i', i);
+const old = body.querySelector('#sec');
+const sec = document.createElement('div');
+sec.className = 'sec';
+sec.id = 'sec';
+setHTML(sec, sectionHTML(name));
+if (old) old.replaceWith(sec); else body.appendChild(sec);
+wireSection(name);
+}
 
-  function setTab(name) {
-    const tabs = [...body.querySelectorAll('.tab')];
-    const i = tabs.findIndex(t => t.dataset.tab === name);
-    if (i < 0) return;
-    tabs.forEach((t, k) => t.classList.toggle('on', k === i));
-    const bar = body.querySelector('.tabs');
-    if (bar) bar.style.setProperty('--i', i);
-    const old = body.querySelector('#sec');
-    const sec = document.createElement('div');
-    sec.className = 'sec';
-    sec.id = 'sec';
-    setHTML(sec, sectionHTML(name));
-    if (old) old.replaceWith(sec); else body.appendChild(sec);
-    wireSection(name);
-  }
-
-  function settings() {
-    build(); reveal(); buttons(false);
-    draft = { ...cfg };
-    setHTML(body, `
-      <div class="set">
+function settings() {
+build(); reveal(); buttons(false);
+settingsOpen = true;
+draft = { ...cfg };
+setHTML(body,       <div class="set">
         <div class="tabs" style="--i:0">
-          ${TABS.map(([id, label], i) => `<button class="tab${i === 0 ? ' on' : ''}" data-tab="${id}">${label}</button>`).join('')}
+          ${TABS.map(([id, label], i) =><button class="tab${i === 0 ? ' on' : ''}" data-tab="${id}">${label}</button>).join('')}
         </div>
         <div class="sec" id="sec"></div>
         <div class="row">
           <button class="btn go" id="save">${icon('check')} Save</button>
           <button class="btn ghost" id="back">Back</button>
         </div>
-      </div>`);
+      </div>);
 
-    setHTML(body.querySelector('#sec'), sectionHTML('main'));
-    wireSection('main');
-    body.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
+setHTML(body.querySelector('#sec'), sectionHTML('main'));
+wireSection('main');
+body.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
 
-    body.querySelector('#back').onclick = () => steps.length ? render() : welcome();
-    body.querySelector('#save').onclick = () => {
-      cfg = { ...cfg, ...draft, model: MODEL };
-      cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
-      cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
-      cfg.apiKey = (cfg.apiKey || '').trim();
-      store.write(cfg);
-      applyTheme();
-      toast('Saved');
-      setTimeout(() => { steps.length ? render() : welcome(); }, 260);
-    };
-  }
+body.querySelector('#back').onclick = () => { settingsOpen = false; steps.length ? render() : welcome(); };
+body.querySelector('#save').onclick = () => {
+  cfg = { ...cfg, ...draft, model: MODEL };
+  settingsOpen = false;
+  cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
+  cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
+  cfg.apiKey = (cfg.apiKey || '').trim();
+  store.write(cfg);
+  draft = { ...cfg };
+  applyTheme();
+  toast('Saved');
+  setTimeout(() => { steps.length ? render() : welcome(); }, 260);
+};
 
-  /* ═══════════════════════ model ═══════════════════════ */
-  const FORMATS = ['bold', 'italic', 'underline', 'highlight', 'selectAll', 'heading'];
-  const NO_ELEMENT = [...FORMATS, 'note', 'scroll', 'wait'];
+}
 
-  const SCHEMA = {
-    type: 'OBJECT',
-    properties: {
-      summary: { type: 'STRING' },
-      pageType: { type: 'STRING' },
-      steps: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            action: {
-              type: 'STRING',
-              enum: ['type', 'insert', 'fill', 'select', 'choose', 'check', 'click', 'answer',
-                     'advance', 'drag', 'scroll', 'wait', 'note', 'replace', ...FORMATS]
-            },
-            id: { type: 'STRING' },
-            target: { type: 'STRING' },
-            value: { type: 'STRING' },
-            label: { type: 'STRING' },
-            why: { type: 'STRING' },
-            blank: { type: 'BOOLEAN' }
-          },
-          required: ['action', 'why']
-        }
-      },
-      cautions: { type: 'ARRAY', items: { type: 'STRING' } }
-    },
-    required: ['summary', 'steps']
-  };
+/* ═══════════════════════ model ═══════════════════════ */
+const FORMATS = ['bold', 'italic', 'underline', 'highlight', 'selectAll', 'heading'];
+const NO_ELEMENT = [...FORMATS, 'note', 'scroll', 'wait'];
 
-  const SYSTEM = `You are Page Pilot, a browser copilot that fills, edits and drives pages for the user.
+const SCHEMA = {
+type: 'OBJECT',
+properties: {
+summary: { type: 'STRING' },
+pageType: { type: 'STRING' },
+steps: {
+type: 'ARRAY',
+items: {
+type: 'OBJECT',
+properties: {
+action: {
+type: 'STRING',
+enum: ['type', 'insert', 'fill', 'select', 'choose', 'check', 'click', 'answer',
+'advance', 'drag', 'scroll', 'wait', 'note', 'replace', ...FORMATS]
+},
+id: { type: 'STRING' },
+target: { type: 'STRING' },
+value: { type: 'STRING' },
+label: { type: 'STRING' },
+why: { type: 'STRING' },
+blank: { type: 'BOOLEAN' }
+},
+required: ['action', 'why']
+}
+},
+cautions: { type: 'ARRAY', items: { type: 'STRING' } }
+},
+required: ['summary', 'steps']
+};
+
+const SYSTEM = `You are Page Pilot, a browser copilot that fills, edits and drives pages for the user.
 
 Read the page first and work out what kind of page it is: a form, a quiz, a worksheet, a document, an article, a shop, a dashboard. Then act on what is actually there. The snapshot groups each question with the controls that answer it — one Q line, then its indented controls.
 
 Content actions:
-- "type": write into a control, REPLACING what is already in it.
-- "replace": swap one ____ gap for its answer, leaving the sentence around it alone. id = the gap (B1, B2 … in a document, or the control id on a page).
-- "insert": append into a document body at the end.
-- "fill": set a value directly.
-- "select": native <select>; value must match a listed option.
-- "choose": open a custom listbox and pick the option whose text matches value.
-- "check": tick a checkbox or select a radio.
-- "answer": click an answer option in a quiz. The snapshot lists them as "option". If the element is a text box (listed as "field"), put the answer in value instead.
-- "advance": click the next / continue / submit control. The snapshot lists it as "advance".
-- "drag": drag element id onto element target.
-- "click", "scroll", "wait" (value = milliseconds), "note".
+
+"type": write into a control, REPLACING what is already in it.
+
+"replace": swap one ____ gap for its answer, leaving the sentence around it alone. id = the gap (B1, B2 … in a document, or the control id on a page).
+
+"insert": append into a document body at the end.
+
+"fill": set a value directly.
+
+"select": native <select>; value must match a listed option.
+
+"choose": open a custom listbox and pick the option whose text matches value.
+
+"check": tick a checkbox or select a radio.
+
+"answer": click an answer option in a quiz. The snapshot lists them as "option". If the element is a text box (listed as "field"), put the answer in value instead.
+
+"advance": click the next / continue / submit control. The snapshot lists it as "advance".
+
+"drag": drag element id onto element target.
+
+"click", "scroll", "wait" (value = milliseconds), "note".
 
 Format actions (Google Docs — no id): selectAll, bold, italic, underline, highlight, heading.
 
 Rules:
-- Only use ids present in the snapshot. Never invent ids.
-- QUIZ: pick one option with "answer", or type into a "field" when the question wants text. Then "advance" ONLY if an advance control is listed — many quizzes auto-advance after the answer.
-- QUIZ: exactly one answer per question. If an image is attached it belongs to the question — read it.
-- COMPLETENESS: one step per question, page order, no blanks in the plan.
-- Keep "why" under 12 words.
-- Never invent a password.
+
+Only use ids present in the snapshot. Never invent ids.
+
+QUIZ: pick one option with "answer", or type into a "field" when the question wants text. Then "advance" ONLY if an advance control is listed — many quizzes auto-advance after the answer.
+
+QUIZ: exactly one answer per question. If an image is attached it belongs to the question — read it.
+
+COMPLETENESS: one step per question, page order, no blanks in the plan.
+
+Keep "why" under 12 words.
+
+Never invent a password.
 
 FILL, DO NOT APPEND — this is where most failures happen:
-- Something that already exists on the page gets filled where it stands. Do not create a second copy of it.
-- A question already printed on the page must not be retyped into the value. Only the answer goes in.
-- If a sentence contains ____ (or a control is tagged HAS_GAP), use "replace" on that gap. "type" on the whole field also works when the field holds only the sentence.
-- Use "insert" only for material the page does not already have.
-- Keep values as short as the question allows: the word, the number, the name. Not a restated sentence.
+
+Something that already exists on the page gets filled where it stands. Do not create a second copy of it.
+
+A question already printed on the page must not be retyped into the value. Only the answer goes in.
+
+If a sentence contains ____ (or a control is tagged HAS_GAP), use "replace" on that gap. "type" on the whole field also works when the field holds only the sentence.
+
+Use "insert" only for material the page does not already have.
+
+Keep values as short as the question allows: the word, the number, the name. Not a restated sentence.
 
 NO FAKE ANSWERS — this is the most important rule:
-- Never write filler like "Sample answer 1", "Answer", "Test", "N/A", "Lorem ipsum", "abc", "123".
-- Every value must come from something real: the page text, the question's own options or scale, the field type, or the question wording itself.
-- Open text: write the actual answer the question is asking for, in the form it expects.
-  "your name" → a full name; "first name" → just a first name; "surname" → just a surname;
-  email → an address shaped like a real one; phone → a real-looking number;
-  date → today's date as YYYY-MM-DD; time → "10:30"; age/count/amount → a plain number;
-  link → a full URL; "why / describe / explain / tell us about" → one or two real sentences that answer it.
-- If the answer genuinely cannot be inferred from anything on the page, set "blank": true, leave "value" empty, and put the reason in "why". Never guess just to fill the box.
-- Do NOT add a step that clicks Submit unless the page needs it — submission is handled separately.
+
+Never write filler like "Sample answer 1", "Answer", "Test", "N/A", "Lorem ipsum", "abc", "123".
+
+Every value must come from something real: the page text, the question's own options or scale, the field type, or the question wording itself.
+
+Open text: write the actual answer the question is asking for, in the form it expects.
+"your name" → a full name; "first name" → just a first name; "surname" → just a surname;
+email → an address shaped like a real one; phone → a real-looking number;
+date → today's date as YYYY-MM-DD; time → "10:30"; age/count/amount → a plain number;
+link → a full URL; "why / describe / explain / tell us about" → one or two real sentences that answer it.
+
+If the answer genuinely cannot be inferred from anything on the page, set "blank": true, leave "value" empty, and put the reason in "why". Never guess just to fill the box.
+
+Do NOT add a step that clicks Submit unless the page needs it — submission is handled separately.
 
 FORMS AND QUESTION PAGES — the snapshot is grouped, one block per question:
-- Each block starts with a line like: Q3 question="…" followed by its indented controls.
-- Every choice is tagged with the option text it represents, e.g. option="Paris". That text is the only reliable way to identify an option — never pick by position.
-- Answer the question on its own Q line, using only that block's controls.
-- A Q line marked multi(N) is a multi-select question with N tickable boxes: emit one "check" step per correct option, and only for correct ones. Every other question gets exactly one "check".
-- On multi questions the answer key is exhaustive — if answers="…" lists three values, tick exactly those three and nothing else.
-- Some questions are gaps inside a label or a placeholder. Fill those with "replace".
+
+Each block starts with a line like: Q3 question="…" followed by its indented controls.
+
+Every choice is tagged with the option text it represents, e.g. option="Paris". That text is the only reliable way to identify an option — never pick by position.
+
+Answer the question on its own Q line, using only that block's controls.
+
+A Q line marked multi(N) is a multi-select question with N tickable boxes: emit one "check" step per correct option, and only for correct ones. Every other question gets exactly one "check".
+
+On multi questions the answer key is exhaustive — if answers="…" lists three values, tick exactly those three and nothing else.
+
+Some questions are gaps inside a label or a placeholder. Fill those with "replace".
 
 ANSWERS ARE OFTEN PRINTED ON THE PAGE — use them first:
-- A graded response view shows the respondent's pick, then other options, then a "Correct answer" / "Correct answers" line, and the Q line carries answers="…".
-- When answers="…" is present it is authoritative. Ignore which option is CHECKED (that is the respondent's, possibly wrong) and pick exactly the option whose option= text matches answers=. For a multi question pick all listed, and only those.
-- Put "from key" in "why" when you used it.
+
+A graded response view shows the respondent's pick, then other options, then a "Correct answer" / "Correct answers" line, and the Q line carries answers="…".
+
+When answers="…" is present it is authoritative. Ignore which option is CHECKED (that is the respondent's, possibly wrong) and pick exactly the option whose option= text matches answers=. For a multi question pick all listed, and only those.
+
+Put "from key" in "why" when you used it.
 
 DIAGRAM / MATH QUESTIONS — work them out, do not guess:
-- A question marked IMAGE has a diagram attached. Read the image before answering; match it to its Q number from the attachment labels.
-- Geometry: identify the pair from the diagram, then apply the theorem.
-  corresponding / alternate interior / alternate exterior / vertical angles are EQUAL;
-  consecutive (same-side) interior and linear-pair angles are SUPPLEMENTARY (add to 180);
-  parallel lines share a slope; perpendicular slopes are negative reciprocals; triangle angles sum to 180.
-  A "find the measure" question: find the relation to the given angle, then compute. A "solve for x" question: set up the equation, solve, then answer.
-- Slopes from two points: (y2−y1)/(x2−x1). Compare, do not eyeball.
-- Put the relation you used in "why", e.g. "corresponding angles are equal".
-- If a question needs a diagram but no image is attached, set blank:true with why "no image".
-- Recheck the arithmetic once before you answer.
+
+A question marked IMAGE has a diagram attached. Read the image before answering; match it to its Q number from the attachment labels.
+
+Geometry: identify the pair from the diagram, then apply the theorem.
+corresponding / alternate interior / alternate exterior / vertical angles are EQUAL;
+consecutive (same-side) interior and linear-pair angles are SUPPLEMENTARY (add to 180);
+parallel lines share a slope; perpendicular slopes are negative reciprocals; triangle angles sum to 180.
+A "find the measure" question: find the relation to the given angle, then compute. A "solve for x" question: set up the equation, solve, then answer.
+
+Slopes from two points: (y2−y1)/(x2−x1). Compare, do not eyeball.
+
+Put the relation you used in "why", e.g. "corresponding angles are equal".
+
+If a question needs a diagram but no image is attached, set blank:true with why "no image".
+
+Recheck the arithmetic once before you answer.
 
 TEXT QUESTIONS: text boxes, textareas, dropdowns, scales and grids all get answered — nothing is left unattempted.
 
 GOOGLE DOCS:
-- The document body is control [1]; its full text is in the snapshot. Read it before deciding anything.
-- "insert" drops text at the very END of the document, so it is for material that is not already there.
-- Insert steps need NO id. One insert step per answer block, in document order, with the answers written out in full and numbered.
-- Put "\\n" in the value where a line break belongs, and end the value with "\\n" when another block follows.
-- Set "label" on every insert step to the heading it answers.
-- Format steps take no id either. Use them after the text they apply to.
+
+The document body is control [1]; its full text is in the snapshot. Read it before deciding anything.
+
+"insert" drops text at the very END of the document, so it is for material that is not already there.
+
+Insert steps need NO id. One insert step per answer block, in document order, with the answers written out in full and numbered.
+
+Put "\n" in the value where a line break belongs, and end the value with "\n" when another block follows.
+
+Set "label" on every insert step to the heading it answers.
+
+Format steps take no id either. Use them after the text they apply to.
 
 GOOGLE DOCS FILL-IN-THE-BLANK — the important part:
-- Lines listed as [B1] context="…" are gaps written as ____ in the document. The sentence around each gap is ALREADY THERE. Fill the gap in place; never retype the sentence.
-- For each gap emit exactly one "replace" step: id "B1", "B2" … in document order, value = ONLY the word or phrase that belongs in the gap, label = a short copy of the surrounding words (10+ characters) so the gap can be found again.
-- "why" states the fact used. Keep the value in the grammatical form the sentence needs.
-- A document whose questions are all gaps should get replace steps and formatting only — no insert steps.
-- If you do emit an insert step for a gap line, the sentence is matched and converted for you, so keep its wording identical to the document.
-- If a document image is attached, read it — it is part of the content.`;
 
-  /* ── rate limiting: pacing, backoff, model fallback ── */
-  const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
-  const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
-  const MIN_GAP = 550;
-  let lastRequestAt = 0;
+Lines listed as [B1] context="…" are gaps written as ____ in the document. The sentence around each gap is ALREADY THERE. Fill the gap in place; never retype the sentence.
 
-  async function paceGate() {
-    const wait = MIN_GAP - (Date.now() - lastRequestAt);
-    if (wait > 0) await sleep(wait);
-    lastRequestAt = Date.now();
+For each gap emit exactly one "replace" step: id "B1", "B2" … in document order, value = ONLY the word or phrase that belongs in the gap, label = a short copy of the surrounding words (10+ characters) so the gap can be found again.
+
+"why" states the fact used. Keep the value in the grammatical form the sentence needs.
+
+A document whose questions are all gaps should get replace steps and formatting only — no insert steps.
+
+If you do emit an insert step for a gap line, the sentence is matched and converted for you, so keep its wording identical to the document.
+
+If a document image is attached, read it — it is part of the content.`;
+
+/* ── rate limiting: pacing, backoff, model fallback ── */
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+const MIN_GAP = 550;
+let lastRequestAt = 0;
+
+async function paceGate() {
+const wait = MIN_GAP - (Date.now() - lastRequestAt);
+if (wait > 0) await sleep(wait);
+lastRequestAt = Date.now();
+}
+
+function modelChain() {
+return [...new Set([MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+}
+
+function apiError(message, status, headers) {
+const e = new Error(message);
+e.status = status;
+e.retryable = RETRYABLE_STATUS.has(status);
+e.modelMissing = status === 404;
+e.fatal = [400, 401, 403].includes(status);
+e.retryAfter = Math.min(30000, (Number(headers?.get?.('retry-after')) || 0) * 1000);
+return e;
+}
+
+async function requestOnce(model, parts, timeoutMs) {
+const ctl = new AbortController();
+activeAborts.add(ctl);
+const timer = setTimeout(() => { try { ctl.abort(); } catch {} }, timeoutMs);
+
+try {
+const res = await fetch(
+https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)},
+{
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+signal: ctl.signal,
+body: JSON.stringify({
+systemInstruction: { parts: [{ text: SYSTEM }] },
+contents: [{ role: 'user', parts }],
+generationConfig: {
+temperature: 0.1, maxOutputTokens: 8192,
+responseMimeType: 'application/json', responseSchema: SCHEMA
+}
+})
+}
+);
+
+if (!res.ok) {
+  const text = (await res.text()).slice(0, 300);
+  let detail = '';
+  try {
+    const j = JSON.parse(text);
+    detail = j?.error?.message || '';
+    if (j?.error?.status) detail = `${j.error.status}: ${detail}`;
+  } catch { detail = text; }
+  throw apiError(`${res.status} ${detail || 'request failed'}`.trim(), res.status, res.headers);
+}
+
+const data = await res.json();
+const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
+if (!raw) throw new Error('Model returned nothing.');
+return JSON.parse(raw.replace(/^```json\s*$/, '').trim());
+
+} catch (e) {
+if (e?.name === 'AbortError') {
+if (cancelled) throw new Error('Cancelled.');
+const err = new Error('Request timed out.');
+err.retryable = true;
+throw err;
+}
+throw e;
+} finally {
+clearTimeout(timer);
+activeAborts.delete(ctl);
+}
+}
+
+async function callModel(userText, images = []) {
+const parts = [];
+images.forEach((im, i) => {
+if (!im) return;
+parts.push({ text: IMAGE ${i + 1} — ${im.alt || 'attached image'} });
+if (im.data && im.mime) parts.push({ inlineData: { mimeType: im.mime, data: im.data } });
+});
+parts.push({ text: userText });
+
+const chain = modelChain();
+const budgetEnd = Date.now() + 180000;
+let lastErr = null;
+
+for (let mi = 0; mi < chain.length; mi++) {
+const model = chain[mi];
+
+for (let attempt = 0; attempt < 4; attempt++) {
+  if (cancelled) throw new Error('Cancelled.');
+  if (Date.now() > budgetEnd) {
+    throw lastErr || new Error('The service stayed busy for three minutes — try again shortly.');
   }
 
-  function modelChain() {
-    return [...new Set([MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+  await paceGate();
+  if (attempt > 0 || mi > 0) setBusy(true);
+
+  try {
+    return await requestOnce(model, parts, 60000);
+  } catch (e) {
+    lastErr = e;
+    if (e.modelMissing) break;
+    if (e.fatal || !e.retryable) throw e;
+
+    const wait = Math.min(20000, e.retryAfter || (900 * 2 ** attempt + Math.random() * 500));
+    const why = e.status === 429 ? 'Rate limited'
+      : e.status === 503 || e.status === 500 ? 'Service busy'
+      : 'Network hiccup';
+    setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
+    await sleep(wait);
   }
+}
 
-  function apiError(message, status, headers) {
-    const e = new Error(message);
-    e.status = status;
-    e.retryable = RETRYABLE_STATUS.has(status);
-    e.modelMissing = status === 404;
-    e.fatal = [400, 401, 403].includes(status);
-    e.retryAfter = Math.min(30000, (Number(headers?.get?.('retry-after')) || 0) * 1000);
-    return e;
-  }
+if (mi + 1 < chain.length) setStatus(`Switching to ${chain[mi + 1]}…`);
 
-  async function requestOnce(model, parts, timeoutMs) {
-    const ctl = new AbortController();
-    activeAborts.add(ctl);
-    const timer = setTimeout(() => { try { ctl.abort(); } catch {} }, timeoutMs);
+}
 
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: ctl.signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM }] },
-            contents: [{ role: 'user', parts }],
-            generationConfig: {
-              temperature: 0.1, maxOutputTokens: 8192,
-              responseMimeType: 'application/json', responseSchema: SCHEMA
-            }
-          })
-        }
-      );
+throw lastErr || new Error('Model unavailable.');
+}
 
-      if (!res.ok) {
-        const text = (await res.text()).slice(0, 300);
-        let detail = '';
-        try {
-          const j = JSON.parse(text);
-          detail = j?.error?.message || '';
-          if (j?.error?.status) detail = `${j.error.status}: ${detail}`;
-        } catch { detail = text; }
-        throw apiError(`${res.status} ${detail || 'request failed'}`.trim(), res.status, res.headers);
-      }
+function ctxFor(snap, goal) {
+const lines = [
+Adapter: ${adapter.label} (${adapter.note}),
+URL: ${location.href}, Title: ${document.title},
+Goal: ${goal}
+];
+if (snap.graded) lines.push('Graded response view: YES — answers="…" lines are the official key. Copy them exactly.');
+lines.push(snap.text ? Page text: ${snap.text.length} chars : 'Page text: unavailable');
+if (snap.images?.length) {
+lines.push(Attached images (in order): ${snap.images.map((im, i) => IMAGE ${i + 1} = ${im.alt || 'unlabelled'}).join(' ; ')});
+}
+lines.push('', 'Controls:', snap.controls.length ? snap.controls.join('\n') : '(none found)');
+if (snap.text) lines.push('', Page text:\n${snap.text});
+return lines.join('\n');
+}
 
-      const data = await res.json();
-      const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
-      if (!raw) throw new Error('Model returned nothing.');
-      return JSON.parse(raw.replace(/^```json\s*$/, '').trim());
-    } catch (e) {
-      if (e?.name === 'AbortError') {
-        if (cancelled) throw new Error('Cancelled.');
-        const err = new Error('Request timed out.');
-        err.retryable = true;
-        throw err;
-      }
-      throw e;
-    } finally {
-      clearTimeout(timer);
-      activeAborts.delete(ctl);
-    }
-  }
+async function scanAll() {
+const snap = adapter.scan();
 
-  async function callModel(userText, images = []) {
-    const parts = [];
-    images.forEach((im, i) => {
-      if (!im) return;
-      parts.push({ text: `IMAGE ${i + 1} — ${im.alt || 'attached image'}` });
-      if (im.data && im.mime) parts.push({ inlineData: { mimeType: im.mime, data: im.data } });
-    });
-    parts.push({ text: userText });
+let rawText = snap.text || '';
+if (adapter.deepText) {
+try {
+const deep = await adapter.deepText();
+if (deep) rawText = deep;
+} catch {}
+}
+docLen = rawText.length;
+if (cfg.includeText) {
+snap.text = rawText
+? cut(rawText.replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000))
+: (adapter.id === 'docs' ? '(the document could not be read — it is not necessarily empty)' : '');
+} else {
+snap.text = '';
+}
 
-    const chain = modelChain();
-    const budgetEnd = Date.now() + 180000;
-    let lastErr = null;
+if (adapter.images) {
+try { snap.images = await adapter.images(document); } catch { snap.images = []; }
+}
+lastImages = snap.images || [];
+sig = snap.sig || '';
+return snap;
+}
 
-    for (let mi = 0; mi < chain.length; mi++) {
-      const model = chain[mi];
+function refreshIds() {
+try { adapter.scan(); } catch {}
+}
 
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (cancelled) throw new Error('Cancelled.');
-        if (Date.now() > budgetEnd) {
-          throw lastErr || new Error('The service stayed busy for three minutes — try again shortly.');
-        }
+async function waitForNextQuestion(prevSig, ms) {
+const end = performance.now() + ms;
+let last = '', lastAt = 0;
 
-        await paceGate();
-        if (attempt > 0 || mi > 0) setBusy(true);
+while (performance.now() < end) {
+if (cancelled) return false;
+await sleep(200);
+let s = null;
+try { s = adapter.scan(); } catch {}
+const fresh = s && s.hasQuestion && s.sig && s.sig !== prevSig && s.controls.length >= 2;
+if (fresh) {
+if (s.sig === last && performance.now() - lastAt > 360) return true;
+if (s.sig !== last) { last = s.sig; lastAt = performance.now(); }
+} else {
+last = '';
+}
+}
+return false;
+}
 
-        try {
-          return await requestOnce(model, parts, 60000);
-        } catch (e) {
-          lastErr = e;
-          if (e.modelMissing) break;
-          if (e.fatal || !e.retryable) throw e;
+async function nudge() {
+const t = [...document.querySelectorAll('button, [role=button], [tabindex]')]
+.filter(b => visible(b) && !host?.contains(b))
+.find(b => ADVANCE_RE.test((b.innerText || '').trim()) || ADVANCE_RE.test((b.getAttribute('aria-label') || '').trim()));
+if (!t) return false;
+await tap(t);
+return true;
+}
 
-          const wait = Math.min(20000, e.retryAfter || (900 * 2 ** attempt + Math.random() * 500));
-          const why = e.status === 429 ? 'Rate limited'
-            : e.status === 503 || e.status === 500 ? 'Service busy'
-            : 'Network hiccup';
-          setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
-          await sleep(wait);
-        }
-      }
+function showError(e) {
+const msg = e?.message || String(e);
+const busy503 = /503|429|UNAVAILABLE|busy|timed out|Rate limited/i.test(msg);
+if (panel && panel.style.display !== 'none') {
+setHTML(body, <div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
+      <div class="hint" style="margin-top:10px">${busy503
+        ? 'It already retried and switched models. Give it a minute, then try again.'
+        : 'Check the API key and that it is allowed from a browser.'}</div>
+      <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>);
+body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
+}
+showAuto();
+hideAuto(5000);
+}
 
-      if (mi + 1 < chain.length) setStatus(`Switching to ${chain[mi + 1]}…`);
-    }
+const SUBMIT_RE = /^(submit|send|turn in|hand in|submit form|submit quiz|turn it in)$/i;
+const CONFIRM_RE = /^(submit anyway|submit|yes|ok|continue|turn in|turn it in|hand in|done|got it)$/i;
 
-    throw lastErr || new Error('Model unavailable.');
-  }
+function isSubmitStep(s) {
+if (!adapter.blocks) return false;
+if (s.action === 'advance') return true;
+if (s.action !== 'click') return false;
+const el = idMap.get(String(s.id));
+if (!el) return false;
+const t = ((el.innerText || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
+return SUBMIT_RE.test(t);
+}
 
-  function ctxFor(snap, goal) {
-    const lines = [
-      `Adapter: ${adapter.label} (${adapter.note})`,
-      `URL: ${location.href}`, `Title: ${document.title}`,
-      `Goal: ${goal}`
-    ];
-    if (snap.graded) lines.push('Graded response view: YES — answers="…" lines are the official key. Copy them exactly.');
-    lines.push(snap.text ? `Page text: ${snap.text.length} chars` : 'Page text: unavailable');
-    if (snap.images?.length) {
-      lines.push(`Attached images (in order): ${snap.images.map((im, i) => `IMAGE ${i + 1} = ${im.alt || 'unlabelled'}`).join(' ; ')}`);
-    }
-    lines.push('', 'Controls:', snap.controls.length ? snap.controls.join('\n') : '(none found)');
-    if (snap.text) lines.push('', `Page text:\n${snap.text}`);
-    return lines.join('\n');
-  }
+function sanitizeSteps() {
+if (adapter.id === 'docs') reconcileDocBlanks();
+else reconcileLabels();
 
-  async function scanAll() {
-    const snap = adapter.scan();
+const seen = new Set();
+steps = steps.filter(s => {
+if (s.action !== 'check' && s.action !== 'answer') return true;
+const k = s.action + ':' + String(s.id);
+if (seen.has(k)) return false;
+seen.add(k);
+return true;
+});
 
-    let rawText = snap.text || '';
-    if (adapter.deepText) {
-      try {
-        const deep = await adapter.deepText();
-        if (deep) rawText = deep;
-      } catch {}
-    }
-    docLen = rawText.length;
-    if (cfg.includeText) {
-      snap.text = rawText
-        ? cut(rawText.replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000))
-        : (adapter.id === 'docs' ? '(the document could not be read — it is not necessarily empty)' : '');
-    } else {
-      snap.text = '';
-    }
+if (!adapter.blocks || adapter.keepSubmit) return;
+steps = steps.filter(s => !isSubmitStep(s));
+}
 
-    if (adapter.images) {
-      try { snap.images = await adapter.images(document); } catch { snap.images = []; }
-    }
-    lastImages = snap.images || [];
-    sig = snap.sig || '';
-    return snap;
-  }
+const GOALS = {
+quiz: 'Answer the current question correctly.',
+forms: 'Answer every question on this page correctly. Use any printed answer key first, then the diagram images, then your own reasoning. Multi questions get every correct option and nothing else.',
+docs: 'Read the document and fill it in. Every ____ gap is replaced in place with its answer; questions that are not gaps get their answers inserted at the end.',
+web: 'Inspect this page and propose the most useful next actions, such as filling the form with real answers.'
+};
 
-  function refreshIds() {
-    try { adapter.scan(); } catch {}
-  }
+function goalFor() {
+if (adapter.auto) return GOALS.quiz;
+if (adapter.blocks) return GOALS.forms;
+if (adapter.id === 'docs') return GOALS.docs;
+return GOALS.web;
+}
 
-  async function waitForNextQuestion(prevSig, ms) {
-    const end = performance.now() + ms;
-    let last = '', lastAt = 0;
-
-    while (performance.now() < end) {
-      if (cancelled) return false;
-      await sleep(200);
-      let s = null;
-      try { s = adapter.scan(); } catch {}
-      const fresh = s && s.hasQuestion && s.sig && s.sig !== prevSig && s.controls.length >= 2;
-      if (fresh) {
-        if (s.sig === last && performance.now() - lastAt > 360) return true;
-        if (s.sig !== last) { last = s.sig; lastAt = performance.now(); }
-      } else {
-        last = '';
-      }
-    }
-    return false;
-  }
-
-  async function nudge() {
-    const t = [...document.querySelectorAll('button, [role=button], [tabindex]')]
-      .filter(b => visible(b) && !host?.contains(b))
-      .find(b => ADVANCE_RE.test((b.innerText || '').trim()) || ADVANCE_RE.test((b.getAttribute('aria-label') || '').trim()));
-    if (!t) return false;
-    await tap(t);
-    return true;
-  }
-
-  function showError(e) {
-    const msg = e?.message || String(e);
-    const busy503 = /503|429|UNAVAILABLE|busy|timed out|Rate limited/i.test(msg);
-    if (panel && panel.style.display !== 'none') {
-      setHTML(body, `<div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
-        <div class="hint" style="margin-top:10px">${busy503
-          ? 'It already retried and switched models. Give it a minute, then try again.'
-          : 'Check the API key and that it is allowed from a browser.'}</div>
-        <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>`);
-      body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
-    }
-    showAuto();
-    hideAuto(5000);
-  }
-
-  const SUBMIT_RE = /^(submit|send|turn in|hand in|submit form|submit quiz|turn it in)$/i;
-  const CONFIRM_RE = /^(submit anyway|submit|yes|ok|continue|turn in|turn it in|hand in|done|got it)$/i;
-
-  function isSubmitStep(s) {
-    if (!adapter.blocks) return false;
-    if (s.action === 'advance') return true;
-    if (s.action !== 'click') return false;
-    const el = idMap.get(String(s.id));
-    if (!el) return false;
-    const t = ((el.innerText || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
-    return SUBMIT_RE.test(t);
-  }
-
-  function sanitizeSteps() {
-    if (adapter.id === 'docs') reconcileDocBlanks();
-    else reconcileLabels();
-
-    const seen = new Set();
-    steps = steps.filter(s => {
-      if (s.action !== 'check' && s.action !== 'answer') return true;
-      const k = s.action + ':' + String(s.id);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
-
-    if (!adapter.blocks || adapter.keepSubmit) return;
-    steps = steps.filter(s => !isSubmitStep(s));
-  }
-
-  const GOALS = {
-    quiz: 'Answer the current question correctly.',
-    forms: 'Answer every question on this page correctly. Use any printed answer key first, then the diagram images, then your own reasoning. Multi questions get every correct option and nothing else.',
-    docs: 'Read the document and fill it in. Every ____ gap is replaced in place with its answer; questions that are not gaps get their answers inserted at the end.',
-    web: 'Inspect this page and propose the most useful next actions, such as filling the form with real answers.'
-  };
-
-  function goalFor() {
-    if (adapter.auto) return GOALS.quiz;
-    if (adapter.blocks) return GOALS.forms;
-    if (adapter.id === 'docs') return GOALS.docs;
-    return GOALS.web;
-  }
-
-  const REVIEW = (ctx, p) => `${ctx}
+const REVIEW = (ctx, p) => `${ctx}
 
 Draft plan:
 ${JSON.stringify(p, null, 1)}
 
 Re-derive every answer before agreeing with it:
-- If the Q line has answers="…", the step must use exactly that option text. Fix any mismatch.
-- On multi questions, every correct option present and every wrong one absent — count the ticks against the key.
-- Every ____ gap has exactly one replace step, value fits the sentence, and the label really appears next to that gap.
-- No insert step may repeat a sentence that already contains a gap.
-- No value may repeat the question wording.
-- For each IMAGE question, look at its image again and redo the geometry yourself. Correct any step that disagrees.
-- Check each slope, sum and equation. Correct arithmetic.
-- Every chosen id must carry the option= text the step claims.
-- No filler text answers.
+
+If the Q line has answers="…", the step must use exactly that option text. Fix any mismatch.
+
+On multi questions, every correct option present and every wrong one absent — count the ticks against the key.
+
+Every ____ gap has exactly one replace step, value fits the sentence, and the label really appears next to that gap.
+
+No insert step may repeat a sentence that already contains a gap.
+
+No value may repeat the question wording.
+
+For each IMAGE question, look at its image again and redo the geometry yourself. Correct any step that disagrees.
+
+Check each slope, sum and equation. Correct arithmetic.
+
+Every chosen id must carry the option= text the step claims.
+
+No filler text answers.
 Return the corrected full plan, keeping every valid step.`;
 
-  async function ask(prompt) {
-    if (busy || running) return;
-    if (!cfg.apiKey) return settings();
+async function ask(prompt) {
+if (busy || running) return;
+if (!cfg.apiKey) return settings();
 
-    setBusy(true); cancelled = false; clearMarks(); clearTint(); buttons(false);
-    adapter = pickAdapter();
-    setHTML(body, loading(adapter.id === 'docs' ? 'Reading the whole document…' : 'Reading the page…'));
+setBusy(true); cancelled = false; clearMarks(); clearTint(); buttons(false);
+adapter = pickAdapter();
+setHTML(body, loading(adapter.id === 'docs' ? 'Reading the whole document…' : 'Reading the page…'));
 
+try {
+const snap = await scanAll();
+const ctx = ctxFor(snap, prompt || goalFor());
+
+let p = await callModel(ctx, snap.images);
+if (cfg.review && !adapter.auto) {
+  setHTML(body, loading('Double-checking every answer…'));
+  try { p = await callModel(REVIEW(ctx, p), snap.images); }
+  catch (e) { if (cancelled) throw e; }
+}
+plan = p;
+steps = (p.steps || []).filter(s => s && s.action);
+sanitizeSteps();
+
+if (adapter.blocks) {
+  setHTML(body, loading('Checking every question is covered…'));
+  try { await topUp(ctx); } catch (e) { if (cancelled) throw e; }
+}
+
+checks = preflight();
+render(); drawMarks(); buttons(true);
+
+} catch (e) {
+showError(e);
+} finally {
+setBusy(false);
+}
+}
+
+/* ═══════════════════════ auto run (Ctrl+Alt+-) ═══════════════════════ */
+async function autoRun() {
+const now = Date.now();
+if (now - lastAutoPress < 380) return;
+lastAutoPress = now;
+
+build();
+if (!cfg.apiKey) {
+showAuto();
+if (autoPill) autoPill.title = 'API key required — press Ctrl+Alt+P to open settings';
+hideAuto(2200);
+console.warn('[Page Pilot] Add your API key with Ctrl+Alt+P before using background auto-run.');
+return;
+}
+
+if (running) {
+cancelled = true;
+abortAll();
+await sleep(45);
+}
+
+const id = ++runSeq;
+adapter = pickAdapter();
+running = true; cancelled = false;
+clearMarks(); clearTint();
+steps = []; checks = []; plan = null;
+
+const panelWasVisible = !!(panel && panel.style.display !== 'none');
+const deadline = performance.now() + 30 * 60 * 1000;
+let ok = 0, failed = 0, blanks = 0, round = 0, halted = '';
+
+try {
+showAuto();
+const snap = await scanAll();
+if (id !== runSeq) return;
+
+let p = await callModel(ctxFor(snap, goalFor()), snap.images);
+if (id !== runSeq) return;
+
+if (cfg.review && !adapter.auto) {
+  try { p = await callModel(REVIEW(ctxFor(snap, goalFor()), p), snap.images); }
+  catch (e) { if (cancelled) throw e; }
+  if (id !== runSeq) return;
+}
+
+plan = p;
+steps = (p.steps || []).filter(s => s && s.action);
+sanitizeSteps();
+if (adapter.blocks) { try { await topUp(ctxFor(snap, goalFor())); } catch {} }
+if (id !== runSeq) return;
+checks = preflight();
+
+const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
+const auto = !!adapter.auto && cfg.autoRounds;
+const done = new Set();
+
+if (silentPreview) {
+  refreshIds();
+  tintAnswers();
+  halted = 'Silent mode is on: answers were prepared for review and nothing was entered into the form.';
+} else if (auto) {
+  while (!cancelled && id === runSeq && round < 200 && performance.now() < deadline) {
+    round++;
+    const r = await executePlan(done);
+    ok += r.ok; failed += r.failed; blanks += r.blanks;
+    if (cancelled || id !== runSeq) break;
+
+    let moved = false;
     try {
-      const snap = await scanAll();
-      const ctx = ctxFor(snap, prompt || goalFor());
-
-      let p = await callModel(ctx, snap.images);
-      if (cfg.review && !adapter.auto) {
-        setHTML(body, loading('Double-checking every answer…'));
-        try { p = await callModel(REVIEW(ctx, p), snap.images); }
-        catch (e) { if (cancelled) throw e; }
+      moved = await waitForNextQuestion(sig, 3500);
+      if (!moved && !cancelled && id === runSeq) {
+        const pushed = await nudge();
+        if (pushed) moved = await waitForNextQuestion(sig, 10000);
       }
-      plan = p;
-      steps = (p.steps || []).filter(s => s && s.action);
-      sanitizeSteps();
+    } catch {}
 
-      if (adapter.blocks) {
-        setHTML(body, loading('Checking every question is covered…'));
-        try { await topUp(ctx); } catch (e) { if (cancelled) throw e; }
-      }
-
-      checks = preflight();
-      render(); drawMarks(); buttons(true);
-    } catch (e) {
-      showError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /* ═══════════════════════ auto run (Ctrl+Alt+-) ═══════════════════════ */
-  async function autoRun() {
-    const now = Date.now();
-    if (now - lastAutoPress < 380) return;
-    lastAutoPress = now;
-
-    build();
-    if (!cfg.apiKey) { reveal(); return settings(); }
-
-    if (running) {
-      cancelled = true;
-      abortAll();
-      await sleep(45);
+    if (!moved || cancelled || id !== runSeq) {
+      if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
+      break;
     }
 
-    const id = ++runSeq;
-    adapter = pickAdapter();
-    running = true; cancelled = false;
-    clearMarks(); clearTint();
-    steps = []; checks = []; plan = null;
-
-    const deadline = performance.now() + 30 * 60 * 1000;
-    let ok = 0, failed = 0, blanks = 0, round = 0, halted = '';
-
+    done.clear();
     try {
-      showAuto();
-      const snap = await scanAll();
+      const next = await scanAll();
       if (id !== runSeq) return;
-
-      let p = await callModel(ctxFor(snap, goalFor()), snap.images);
-      if (id !== runSeq) return;
-
-      if (cfg.review && !adapter.auto) {
-        try { p = await callModel(REVIEW(ctxFor(snap, goalFor()), p), snap.images); }
-        catch (e) { if (cancelled) throw e; }
-        if (id !== runSeq) return;
+      const ctx2 = ctxFor(next, 'Answer the new question. Pick the correct option.');
+      let p2 = null;
+      for (let attempt = 0; attempt < 3 && !p2 && !cancelled && id === runSeq; attempt++) {
+        try { p2 = await callModel(ctx2, next.images); } catch { await sleep(500); }
       }
-
-      plan = p;
-      steps = (p.steps || []).filter(s => s && s.action);
-      sanitizeSteps();
-      if (adapter.blocks) { try { await topUp(ctxFor(snap, goalFor())); } catch {} }
-      if (id !== runSeq) return;
-      checks = preflight();
-
-      const auto = !!adapter.auto && cfg.autoRounds;
-      const done = new Set();
-
-      if (auto) {
-        while (!cancelled && id === runSeq && round < 200 && performance.now() < deadline) {
-          round++;
-          const r = await executePlan(done);
-          ok += r.ok; failed += r.failed; blanks += r.blanks;
-          if (cancelled || id !== runSeq) break;
-
-          let moved = false;
-          try {
-            moved = await waitForNextQuestion(sig, 3500);
-            if (!moved && !cancelled && id === runSeq) {
-              const pushed = await nudge();
-              if (pushed) moved = await waitForNextQuestion(sig, 10000);
-            }
-          } catch {}
-
-          if (!moved || cancelled || id !== runSeq) {
-            if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
-            break;
-          }
-
-          done.clear();
-          try {
-            const next = await scanAll();
-            if (id !== runSeq) return;
-            const ctx2 = ctxFor(next, 'Answer the new question. Pick the correct option.');
-            let p2 = null;
-            for (let attempt = 0; attempt < 3 && !p2 && !cancelled && id === runSeq; attempt++) {
-              try { p2 = await callModel(ctx2, next.images); } catch { await sleep(500); }
-            }
-            if (!p2) { halted = 'The model did not answer the next question.'; break; }
-            steps = (p2.steps || []).filter(s => s && s.action);
-            if (!steps.length) {
-              const again = await waitForNextQuestion(sig, 5000);
-              if (again) round--;
-              else { halted = 'The next question had nothing to answer.'; break; }
-            } else {
-              sanitizeSteps();
-              checks = preflight();
-              render(); drawMarks();
-            }
-          } catch (e) {
-            halted = e?.message || 'Something went wrong on the next question.';
-            break;
-          }
-          await sleep(220);
-        }
+      if (!p2) { halted = 'The model did not answer the next question.'; break; }
+      steps = (p2.steps || []).filter(s => s && s.action);
+      if (!steps.length) {
+        const again = await waitForNextQuestion(sig, 5000);
+        if (again) round--;
+        else { halted = 'The next question had nothing to answer.'; break; }
       } else {
-        for (let pass = 0; pass < 4 && !cancelled && id === runSeq && performance.now() < deadline; pass++) {
-          const r = await executePlan(done);
-          ok += r.ok; failed += r.failed; blanks += r.blanks;
-          if (!adapter.blocks || cancelled || id !== runSeq) break;
+        sanitizeSteps();
+        checks = preflight();
+        render(); drawMarks();
+      }
+    } catch (e) {
+      halted = e?.message || 'Something went wrong on the next question.';
+      break;
+    }
+    await sleep(220);
+  }
+} else if (!silentPreview) {
+  for (let pass = 0; pass < 4 && !cancelled && id === runSeq && performance.now() < deadline; pass++) {
+    const r = await executePlan(done);
+    ok += r.ok; failed += r.failed; blanks += r.blanks;
+    if (!adapter.blocks || cancelled || id !== runSeq) break;
 
-          refreshIds();
-          const left = uncovered();
-          const blanked = steps.filter(s => s.blank && s.id);
-          if (!left.length && !blanked.length) break;
+    refreshIds();
+    const left = uncovered();
+    const blanked = steps.filter(s => s.blank && s.id);
+    if (!left.length && !blanked.length) break;
 
-          if (left.length) { try { await topUp(ctxFor(snap, 'Answer the remaining questions.')); } catch {} }
-          if (blanked.length) {
-            try {
-              const listing = blanked.map(s => `${s.id} — ${s.label || ''}`).join('\n');
-              const q = await callModel(`${ctxFor(snap, 'These questions were left blank. Answer them.')}
+    if (left.length) { try { await topUp(ctxFor(snap, 'Answer the remaining questions.')); } catch {} }
+    if (blanked.length) {
+      try {
+        const listing = blanked.map(s => `${s.id} — ${s.label || ''}`).join('\n');
+        const q = await callModel(`${ctxFor(snap, 'These questions were left blank. Answer them.')}
 
 Left blank:
 ${listing}
 
 Give a real answer for each using its question wording, option text and diagram. Return ONLY steps for these ids with blank:false.`, lastImages);
-              const byId = new Map(blanked.map(s => [String(s.id), s]));
-              for (const ns of q.steps || []) {
-                const hit = byId.get(String(ns.id));
-                if (hit && ns.value) {
-                  hit.value = ns.value;
-                  hit.blank = false;
-                }
-              }
-            } catch {}
-          }
-          checks = preflight();
-        }
-      }
+const byId = new Map(blanked.map(s => [String(s.id), s]));
+for (const ns of q.steps || []) {
+const hit = byId.get(String(ns.id));
+if (hit && ns.value) {
+hit.value = ns.value;
+hit.blank = false;
+}
+}
+} catch {}
+}
+checks = preflight();
+}
+}
 
-      if (id !== runSeq) return;
+  if (id !== runSeq) return;
 
-      if (adapter.id === 'forms') { try { await enforceMulti(); } catch {} }
+  if (adapter.id === 'forms' && !cfg.silentAnswers) { try { await enforceMulti(); } catch {} }
 
-      if (cfg.silentAnswers && hasRunOptions()) {
-        refreshIds();
-        if (adapter.id === 'docs') tintDocAnswers();
-        else tintAnswers();
-      }
-
-      const cov = answered();
-      const left = cov ? cov.left : 0;
-      showAuto();
-      if (!left && !halted) hideAuto(1200);
-      else hideAuto(4000);
-    } catch (e) {
-      if (id !== runSeq) return;
-      if (!cancelled) showError(e);
-      else hideAuto(600);
-    } finally {
-      if (id === runSeq) {
-        running = false;
-        if (panel && panel.style.display !== 'none') { render(); drawMarks(); }
-      }
-    }
+  if (cfg.silentAnswers && hasRunOptions()) {
+    refreshIds();
+    if (adapter.id === 'docs') tintDocAnswers();
+    else tintAnswers();
   }
 
-  /* ═══════════════════════ multi-select reconcile ═══════════════════════ */
-  async function enforceMulti() {
-    for (const b of document.querySelectorAll(Q_BLOCK)) {
-      const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
-      if (boxes.length < 2) continue;
-      const key = answerKey(b).map(norm).filter(Boolean);
-      if (!key.length) continue;
+  const cov = answered();
+  const left = cov ? cov.left : 0;
+  showAuto();
+  if (!left && !halted) hideAuto(1200);
+  else hideAuto(4000);
+} catch (e) {
+  if (id !== runSeq) return;
+  if (!cancelled) showError(e);
+  else hideAuto(600);
+} finally {
+  if (id === runSeq) {
+    running = false;
+    if (panelWasVisible && panel && panel.style.display !== 'none') { render(); drawMarks(); }
+  }
+}
 
-      const map = choiceControls(b);
-      if (!map.size) continue;
+}
 
-      const desired = new Set();
-      for (const k of key) {
-        let hit = null;
-        for (const [text, el] of map) if (text === k) { hit = el; break; }
-        if (!hit) for (const [text, el] of map) if (text.includes(k) || k.includes(text)) { hit = el; break; }
-        if (hit) desired.add(hit);
-      }
-      if (!desired.size) continue;
+/* ═══════════════════════ multi-select reconcile ═══════════════════════ */
+async function enforceMulti() {
+for (const b of document.querySelectorAll(Q_BLOCK)) {
+const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
+if (boxes.length < 2) continue;
+const key = answerKey(b).map(norm).filter(Boolean);
+if (!key.length) continue;
 
-      for (const el of map.values()) {
-        if (cancelled) return;
-        const should = desired.has(el);
-        if (isOn(el) === should) continue;
-        await setChecked(el, should);
-        await sleep(45);
+  const map = choiceControls(b);
+  if (!map.size) continue;
+
+  const desired = new Set();
+  for (const k of key) {
+    let hit = null;
+    for (const [text, el] of map) if (text === k) { hit = el; break; }
+    if (!hit) for (const [text, el] of map) if (text.includes(k) || k.includes(text)) { hit = el; break; }
+    if (hit) desired.add(hit);
+  }
+  if (!desired.size) continue;
+
+  for (const el of map.values()) {
+    if (cancelled) return;
+    const should = desired.has(el);
+    if (isOn(el) === should) continue;
+    await setChecked(el, should);
+    await sleep(45);
+  }
+}
+
+}
+
+/* ═══════════════════════ preflight ═══════════════════════ */
+function preflight() {
+return steps.map(s => {
+if (FORMATS.includes(s.action)) {
+if (s.action === 'heading' && !s.value) return { ok: false, reason: 'no style named' };
+return adapter.format ? { ok: true } : { ok: false, reason: 'not supported here' };
+}
+if (s.action === 'replace') {
+if (!s.value) return { ok: false, reason: 'no words for the gap' };
+if (!adapter.replace) return { ok: false, reason: 'gaps not supported here' };
+if (adapter.id === 'docs') {
+if (!editable()) return { ok: false, reason: 'document is read-only — click into it' };
+return { ok: true };
+}
+const g = idMap.get(String(s.id));
+if (!g || !g.isConnected) return { ok: false, reason: 'control not on page' };
+if (!visible(g)) return { ok: false, reason: 'control is hidden' };
+return { ok: true };
+}
+if (NO_ELEMENT.includes(s.action)) return { ok: true };
+
+  const el = idMap.get(String(s.id));
+  const idless = isIdless(s);
+
+  if (!idless) {
+    if (!el || !el.isConnected) return { ok: false, reason: 'control not on page' };
+    if (!visible(el)) return { ok: false, reason: 'control is hidden' };
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'control is disabled' };
+    if (s.action === 'drag') {
+      const dst = idMap.get(String(s.target));
+      if (!dst || !dst.isConnected) return { ok: false, reason: 'drop target missing' };
+      if (!visible(dst)) return { ok: false, reason: 'drop target hidden' };
+    }
+    if (s.action === 'select') {
+      const want = norm(s.value);
+      if (![...el.options].some(o => norm(o.text) === want || norm(o.value) === want)) {
+        return { ok: false, reason: `no option "${cut(s.value, 24)}"` };
       }
     }
+    if (s.action === 'choose' && !s.value) return { ok: false, reason: 'no option to choose' };
   }
 
-  /* ═══════════════════════ preflight ═══════════════════════ */
-  function preflight() {
-    return steps.map(s => {
-      if (FORMATS.includes(s.action)) {
-        if (s.action === 'heading' && !s.value) return { ok: false, reason: 'no style named' };
-        return adapter.format ? { ok: true } : { ok: false, reason: 'not supported here' };
-      }
-      if (s.action === 'replace') {
-        if (!s.value) return { ok: false, reason: 'no words for the gap' };
-        if (!adapter.replace) return { ok: false, reason: 'gaps not supported here' };
-        if (adapter.id === 'docs') {
-          if (!editable()) return { ok: false, reason: 'document is read-only — click into it' };
-          return { ok: true };
-        }
-        const g = idMap.get(String(s.id));
-        if (!g || !g.isConnected) return { ok: false, reason: 'control not on page' };
-        if (!visible(g)) return { ok: false, reason: 'control is hidden' };
-        return { ok: true };
-      }
-      if (NO_ELEMENT.includes(s.action)) return { ok: true };
-
-      const el = idMap.get(String(s.id));
-      const idless = isIdless(s);
-
-      if (!idless) {
-        if (!el || !el.isConnected) return { ok: false, reason: 'control not on page' };
-        if (!visible(el)) return { ok: false, reason: 'control is hidden' };
-        if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'control is disabled' };
-        if (s.action === 'drag') {
-          const dst = idMap.get(String(s.target));
-          if (!dst || !dst.isConnected) return { ok: false, reason: 'drop target missing' };
-          if (!visible(dst)) return { ok: false, reason: 'drop target hidden' };
-        }
-        if (s.action === 'select') {
-          const want = norm(s.value);
-          if (![...el.options].some(o => norm(o.text) === want || norm(o.value) === want)) {
-            return { ok: false, reason: `no option "${cut(s.value, 24)}"` };
-          }
-        }
-        if (s.action === 'choose' && !s.value) return { ok: false, reason: 'no option to choose' };
-      }
-
-      if (['type', 'insert', 'fill'].includes(s.action)) {
-        if (s.blank && !s.value) return { ok: true };
-        if (!s.value) return { ok: false, reason: 'no text to write' };
-        if (idless) {
-          if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only — click into it' };
-          return { ok: true };
-        }
-        if (adapter.writable?.(el)) return { ok: true };
-        const writable = el.isContentEditable || ['INPUT', 'TEXTAREA'].includes(el.tagName) || el.getAttribute('role') === 'textbox';
-        if (!writable) return { ok: false, reason: 'not a writable field' };
-        if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only' };
-      }
-
+  if (['type', 'insert', 'fill'].includes(s.action)) {
+    if (s.blank && !s.value) return { ok: true };
+    if (!s.value) return { ok: false, reason: 'no text to write' };
+    if (idless) {
+      if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only — click into it' };
       return { ok: true };
-    });
-  }
-
-  /* ═══════════════════════ render ═══════════════════════ */
-  const ACT_ICON = {
-    type: 'type', insert: 'type', replace: 'type', fill: 'type', select: 'chevron', choose: 'chevron',
-    check: 'check', click: 'send', answer: 'check', advance: 'arrow', drag: 'grip',
-    scroll: 'refresh', wait: 'refresh', note: 'doc',
-    bold: 'bold', italic: 'italic', underline: 'underline', highlight: 'marker',
-    selectAll: 'select', heading: 'heading'
-  };
-
-  function stepName(s, el) {
-    if (s.label) return s.label;
-    if (s.action === 'replace') return `gap ${s.id || ''}`.trim();
-    if (NO_ELEMENT.includes(s.action)) return s.action;
-    if (isIdless(s)) return 'document body (caret)';
-    if (el) {
-      const ot = isChoiceEl(el) ? optionText(el) : '';
-      return ot || labelFor(el) || el.getAttribute('placeholder') || el.innerText?.trim().slice(0, 60) || el.tagName.toLowerCase();
     }
-    return '—';
+    if (adapter.writable?.(el)) return { ok: true };
+    const writable = el.isContentEditable || ['INPUT', 'TEXTAREA'].includes(el.tagName) || el.getAttribute('role') === 'textbox';
+    if (!writable) return { ok: false, reason: 'not a writable field' };
+    if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only' };
   }
 
-  function render() {
-    const bad = checks.filter(c => !c.ok).length;
-    const blanks = steps.filter(s => s.blank).length;
-    const cov = answered();
-    const unreadable = adapter.id === 'docs' && !docLen;
-    const gaps = adapter.id === 'docs' ? docBlanks().length : 0;
-    let html = `<div class="meta">
+  return { ok: true };
+});
+
+}
+
+/* ═══════════════════════ render ═══════════════════════ */
+const ACT_ICON = {
+type: 'type', insert: 'type', replace: 'type', fill: 'type', select: 'chevron', choose: 'chevron',
+check: 'check', click: 'send', answer: 'check', advance: 'arrow', drag: 'grip',
+scroll: 'refresh', wait: 'refresh', note: 'doc',
+bold: 'bold', italic: 'italic', underline: 'underline', highlight: 'marker',
+selectAll: 'select', heading: 'heading'
+};
+
+function stepName(s, el) {
+if (s.label) return s.label;
+if (s.action === 'replace') return gap ${s.id || ''}.trim();
+if (NO_ELEMENT.includes(s.action)) return s.action;
+if (isIdless(s)) return 'document body (caret)';
+if (el) {
+const ot = isChoiceEl(el) ? optionText(el) : '';
+return ot || labelFor(el) || el.getAttribute('placeholder') || el.innerText?.trim().slice(0, 60) || el.tagName.toLowerCase();
+}
+return '—';
+}
+
+function render() {
+const bad = checks.filter(c => !c.ok).length;
+const blanks = steps.filter(s => s.blank).length;
+const cov = answered();
+const unreadable = adapter.id === 'docs' && !docLen;
+const gaps = adapter.id === 'docs' ? docBlanks().length : 0;
+let html = <div class="meta">
       <span class="tag live">${icon(adapter.iconName)} ${esc(adapter.label)}</span>
       <span class="tag">${esc(location.hostname)}</span>
-      ${adapter.id === 'docs' ? `<span class="tag ${unreadable ? 'warn' : ''}">${docLen} chars read</span>` : ''}
-      ${gaps ? `<span class="tag">${icon('type')} ${gaps} gap${gaps === 1 ? '' : 's'}</span>` : ''}
+      ${adapter.id === 'docs' ? <span class="tag ${unreadable ? 'warn' : ''}">${docLen} chars read</span>: ''}
+      ${gaps ?<span class="tag">${icon('type')} ${gaps} gap${gaps === 1 ? '' : 's'}</span>: ''}
       <span class="tag">${steps.length} step${steps.length === 1 ? '' : 's'}</span>
-      ${adapter.auto ? `<span class="tag ok">${icon('play')} auto-advance</span>` : ''}
-      ${lastImages.length ? `<span class="tag">${icon('doc')} ${lastImages.length} image${lastImages.length === 1 ? '' : 's'}</span>` : ''}
-      ${blanks ? `<span class="tag warn">${icon('alert')} ${blanks} left blank</span>` : ''}
-      ${cov ? `<span class="tag ${cov.left ? 'warn' : 'ok'}">${cov.left ? `${cov.total - cov.left}/${cov.total} answered` : `all ${cov.total} answered`}</span>` : ''}
-      ${bad ? `<span class="tag warn">${icon('alert')} ${bad} to fix</span>` : `<span class="tag ok">${icon('shield')} verified</span>`}
+      ${adapter.auto ?<span class="tag ok">${icon('play')} auto-advance</span>: ''}
+      ${lastImages.length ?<span class="tag">${icon('doc')} ${lastImages.length} image${lastImages.length === 1 ? '' : 's'}</span>: ''}
+      ${blanks ?<span class="tag warn">${icon('alert')} ${blanks} left blank</span>: ''}
+      ${cov ?<span class="tag ${cov.left ? 'warn' : 'ok'}">${cov.left ? ${cov.total - cov.left}/${cov.total} answered : all ${cov.total} answered}</span>: ''}
+      ${bad ?<span class="tag warn">${icon('alert')} ${bad} to fix</span>:<span class="tag ok">${icon('shield')} verified</span>}
+    </div>;
+if (plan?.summary) html += <p class="summary">${esc(plan.summary)}</p>;
+
+if (unreadable) {
+  html += `<div class="box bad"><b>${icon('alert')} The document text did not come through</b>
+    Click once inside the document, then re-read.</div>
+    <div class="row" style="margin-top:9px"><button class="btn go" id="reread">${icon('refresh')} Re-read document</button></div>`;
+}
+
+if (hasRunOptions() && !running) {
+  html += `<div class="opts">
+    <b>${icon('shield')} Before it runs</b>
+    <label class="chk"><input type="checkbox" id="opt-silent" ${cfg.silentAnswers ? 'checked' : ''}> ${adapter.id === 'docs'
+      ? 'Highlight the answers in the document — grey tint, no chatter'
+      : 'Silent answers — tint the correct ones grey, skip the chatter'}</label>
+    ${adapter.blocks && !adapter.keepSubmit ? `<label class="chk"><input type="checkbox" id="opt-submit" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit when this run is approved${cfg.silentAnswers ? ' (paused while silent)' : ''}</label>` : ''}
+  </div>`;
+}
+
+steps.forEach((s, i) => {
+  const el = idMap.get(String(s.id));
+  const name = stepName(s, el);
+  const c = checks[i] || { ok: true };
+  html += `<div class="step${c.ok ? '' : ' bad'}${s.blank ? ' blank' : ''}" data-row="${i}" style="animation-delay:${Math.min(i, 10) * 24}ms">
+    <div class="n"><b>${i + 1}</b>${TICK}</div>
+    <div>
+      <div class="act">${icon(ACT_ICON[s.action] || 'type')} ${esc(s.action)}</div>
+      <div class="lbl">${esc(cut(name, 90))}</div>
+      ${s.value ? `<div class="val">${esc(cut(s.value, 400))}</div>` : ''}
+      ${s.blank ? `<div class="note-line skip">${icon('alert')} left blank — nothing on the page to infer it from</div>` : ''}
+      <div class="why">${esc(s.why || '')}</div>
+      ${c.ok ? '' : `<div class="note-line err">${icon('alert')} ${esc(c.reason)}</div>`}
+      <div class="note-line" data-note hidden></div>
+    </div>
+  </div>`;
+});
+
+if (bad) {
+  html += `<div class="box bad"><b>${icon('alert')} ${bad} step${bad === 1 ? '' : 's'} would fail</b>
+    Fix with AI before running, or approve to run the rest.</div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn go" id="fix">${icon('wand')} Fix with AI</button>
     </div>`;
-    if (plan?.summary) html += `<p class="summary">${esc(plan.summary)}</p>`;
+}
+if (blanks) {
+  html += `<div class="box warn"><b>${icon('alert')} ${blanks} question${blanks === 1 ? '' : 's'} left blank</b>
+    Nothing to infer them from. Want best guesses?</div>
+    <div class="row" style="margin-top:9px"><button class="btn go" id="blanks">${icon('wand')} Fill the blanks</button></div>`;
+}
+if (cov?.left) {
+  html += `<div class="box warn"><b>${icon('alert')} ${cov.left} question${cov.left === 1 ? '' : 's'} still blank</b>
+    <div class="row" style="margin-top:9px"><button class="btn go" id="fill">${icon('wand')} Fill the rest</button></div></div>`;
+}
+if (plan?.cautions?.length) {
+  html += `<div class="box warn"><b>${icon('alert')} Heads up</b><ul>${plan.cautions.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`;
+}
 
-    if (unreadable) {
-      html += `<div class="box bad"><b>${icon('alert')} The document text did not come through</b>
-        Click once inside the document, then re-read.</div>
-        <div class="row" style="margin-top:9px"><button class="btn go" id="reread">${icon('refresh')} Re-read document</button></div>`;
-    }
+setHTML(body, html);
+body.querySelector('#fix')?.addEventListener('click', fix);
+body.querySelector('#fill')?.addEventListener('click', fillRest);
+body.querySelector('#blanks')?.addEventListener('click', fillBlanks);
+body.querySelector('#reread')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
+const sil = body.querySelector('#opt-silent');
+if (sil) sil.onchange = () => { cfg.silentAnswers = sil.checked; store.write(cfg); render(); };
+const sub = body.querySelector('#opt-submit');
+if (sub) sub.onchange = () => { cfg.autoSubmit = sub.checked; store.write(cfg); };
 
-    if (hasRunOptions() && !running) {
-      html += `<div class="opts">
-        <b>${icon('shield')} Before it runs</b>
-        <label class="chk"><input type="checkbox" id="opt-silent" ${cfg.silentAnswers ? 'checked' : ''}> ${adapter.id === 'docs'
-          ? 'Highlight the answers in the document — grey tint, no chatter'
-          : 'Silent answers — tint the correct ones grey, skip the chatter'}</label>
-        ${adapter.blocks && !adapter.keepSubmit ? `<label class="chk"><input type="checkbox" id="opt-submit" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit when this run is approved${cfg.silentAnswers ? ' (paused while silent)' : ''}</label>` : ''}
-      </div>`;
-    }
+}
 
-    steps.forEach((s, i) => {
-      const el = idMap.get(String(s.id));
-      const name = stepName(s, el);
-      const c = checks[i] || { ok: true };
-      html += `<div class="step${c.ok ? '' : ' bad'}${s.blank ? ' blank' : ''}" data-row="${i}" style="animation-delay:${Math.min(i, 10) * 24}ms">
-        <div class="n"><b>${i + 1}</b>${TICK}</div>
-        <div>
-          <div class="act">${icon(ACT_ICON[s.action] || 'type')} ${esc(s.action)}</div>
-          <div class="lbl">${esc(cut(name, 90))}</div>
-          ${s.value ? `<div class="val">${esc(cut(s.value, 400))}</div>` : ''}
-          ${s.blank ? `<div class="note-line skip">${icon('alert')} left blank — nothing on the page to infer it from</div>` : ''}
-          <div class="why">${esc(s.why || '')}</div>
-          ${c.ok ? '' : `<div class="note-line err">${icon('alert')} ${esc(c.reason)}</div>`}
-          <div class="note-line" data-note hidden></div>
-        </div>
-      </div>`;
-    });
+const note = (i, cls, msg) => {
+const slot = body.querySelector([data-row="${i}"] [data-note]);
+if (!slot) return;
+slot.hidden = false;
+slot.className = note-line ${cls};
+setHTML(slot, ${icon(cls === 'ok' ? 'check' : 'alert')} ${esc(msg)});
+};
 
-    if (bad) {
-      html += `<div class="box bad"><b>${icon('alert')} ${bad} step${bad === 1 ? '' : 's'} would fail</b>
-        Fix with AI before running, or approve to run the rest.</div>
-        <div class="row" style="margin-top:10px">
-          <button class="btn go" id="fix">${icon('wand')} Fix with AI</button>
-        </div>`;
-    }
-    if (blanks) {
-      html += `<div class="box warn"><b>${icon('alert')} ${blanks} question${blanks === 1 ? '' : 's'} left blank</b>
-        Nothing to infer them from. Want best guesses?</div>
-        <div class="row" style="margin-top:9px"><button class="btn go" id="blanks">${icon('wand')} Fill the blanks</button></div>`;
-    }
-    if (cov?.left) {
-      html += `<div class="box warn"><b>${icon('alert')} ${cov.left} question${cov.left === 1 ? '' : 's'} still blank</b>
-        <div class="row" style="margin-top:9px"><button class="btn go" id="fill">${icon('wand')} Fill the rest</button></div></div>`;
-    }
-    if (plan?.cautions?.length) {
-      html += `<div class="box warn"><b>${icon('alert')} Heads up</b><ul>${plan.cautions.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`;
-    }
+async function fillRest() {
+if (busy || running) return;
+setBusy(true); buttons(false);
+try {
+const snap = await scanAll();
+await topUp(ctxFor(snap, 'Fill the remaining questions with the correct answers.'));
+checks = preflight(); render(); drawMarks(); buttons(true);
+} catch (e) {
+showError(e);
+} finally {
+setBusy(false);
+}
+}
 
-    setHTML(body, html);
-    body.querySelector('#fix')?.addEventListener('click', fix);
-    body.querySelector('#fill')?.addEventListener('click', fillRest);
-    body.querySelector('#blanks')?.addEventListener('click', fillBlanks);
-    body.querySelector('#reread')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
-    const sil = body.querySelector('#opt-silent');
-    if (sil) sil.onchange = () => { cfg.silentAnswers = sil.checked; store.write(cfg); render(); };
-    const sub = body.querySelector('#opt-submit');
-    if (sub) sub.onchange = () => { cfg.autoSubmit = sub.checked; store.write(cfg); };
-  }
-
-  const note = (i, cls, msg) => {
-    const slot = body.querySelector(`[data-row="${i}"] [data-note]`);
-    if (!slot) return;
-    slot.hidden = false;
-    slot.className = `note-line ${cls}`;
-    setHTML(slot, `${icon(cls === 'ok' ? 'check' : 'alert')} ${esc(msg)}`);
-  };
-
-  async function fillRest() {
-    if (busy || running) return;
-    setBusy(true); buttons(false);
-    try {
-      const snap = await scanAll();
-      await topUp(ctxFor(snap, 'Fill the remaining questions with the correct answers.'));
-      checks = preflight(); render(); drawMarks(); buttons(true);
-    } catch (e) {
-      showError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function fillBlanks() {
-    const blanks = steps.filter(s => s.blank && s.id);
-    if (!blanks.length || busy || running) return;
-    setBusy(true); buttons(false);
-    try {
-      const snap = await scanAll();
-      const listing = blanks.map(s => `${s.id} — ${s.label || ''} (why blank: ${s.why || 'unknown'})`).join('\n');
-      const p = await callModel(`${ctxFor(snap, 'These questions were left blank. Give your best answer for each.')}
+async function fillBlanks() {
+const blanks = steps.filter(s => s.blank && s.id);
+if (!blanks.length || busy || running) return;
+setBusy(true); buttons(false);
+try {
+const snap = await scanAll();
+const listing = blanks.map(s => ${s.id} — ${s.label || ''} (why blank: ${s.why || 'unknown'})).join('\n');
+const p = await callModel(`${ctxFor(snap, 'These questions were left blank. Give your best answer for each.')}
 
 Left blank:
 ${listing}
 
 Answer each one using the question wording, its option texts and its diagram. Return ONLY steps for these ids with a real value and blank:false. Keep blank only if there is genuinely nothing to go on.`, lastImages);
 
-      const byId = new Map(blanks.map(s => [String(s.id), s]));
-      for (const ns of p.steps || []) {
-        const hit = byId.get(String(ns.id));
-        if (hit && ns.value) {
-          hit.value = ns.value;
-          hit.blank = false;
-          if (ns.why) hit.why = ns.why;
-        }
-      }
-      checks = preflight(); render(); drawMarks(); buttons(true);
-    } catch (e) {
-      showError(e);
-    } finally {
-      setBusy(false);
+  const byId = new Map(blanks.map(s => [String(s.id), s]));
+  for (const ns of p.steps || []) {
+    const hit = byId.get(String(ns.id));
+    if (hit && ns.value) {
+      hit.value = ns.value;
+      hit.blank = false;
+      if (ns.why) hit.why = ns.why;
     }
   }
+  checks = preflight(); render(); drawMarks(); buttons(true);
+} catch (e) {
+  showError(e);
+} finally {
+  setBusy(false);
+}
 
-  async function fix() {
-    const bad = checks.map((c, i) => c.ok ? null : `${i + 1}. ${steps[i].action} "${steps[i].label || steps[i].id}" → ${c.reason}`).filter(Boolean);
-    if (!bad.length) return;
-    setBusy(true); buttons(false);
+}
+
+async function fix() {
+const bad = checks.map((c, i) => c.ok ? null : ${i + 1}. ${steps[i].action} "${steps[i].label || steps[i].id}" → ${c.reason}).filter(Boolean);
+if (!bad.length) return;
+setBusy(true); buttons(false);
+try {
+const snap = await scanAll();
+const ctx = [
+ctxFor(snap, 'Repair the failing steps.'),
+'', 'Plan:', JSON.stringify(plan, null, 1),
+'', 'These steps fail validation:', bad.join('\n'),
+'Return the corrected full plan using only valid ids and option values. Keep every valid step.'
+].join('\n');
+plan = await callModel(ctx, lastImages);
+steps = (plan.steps || []).filter(s => s && s.action);
+sanitizeSteps();
+checks = preflight(); render(); drawMarks(); buttons(true);
+} catch (e) {
+showError(e);
+} finally {
+setBusy(false);
+}
+}
+
+/* ═══════════════════════ tint ═══════════════════════ */
+const TINT_ACTIONS = new Set(['answer', 'check', 'choose', 'select', 'fill', 'type', 'insert', 'replace']);
+const TINT_BG = 'rgba(132,140,158,.12)';
+const TINT_RING = 'inset 0 0 0 1px rgba(132,140,158,.16)';
+const TINT_DOC_BG = 'rgba(132,140,158,.085)';
+const TINT_DOC_BAR = 'inset 2px 0 0 rgba(150,158,180,.55)';
+
+function clearTint() {
+for (const t of tinted) {
+const el = t?.el;
+if (!el) continue;
+el.style.removeProperty('background-color');
+el.style.removeProperty('box-shadow');
+el.style.removeProperty('border-radius');
+el.style.removeProperty('display');
+}
+tinted = [];
+}
+
+function paint(el, mode) {
+if (!el || !el.isConnected) return;
+if (mode === 'doc') {
+el.style.setProperty('background-color', TINT_DOC_BG, 'important');
+el.style.setProperty('box-shadow', TINT_DOC_BAR, 'important');
+tinted.push({ el });
+return;
+}
+el.style.setProperty('background-color', TINT_BG, 'important');
+el.style.setProperty('box-shadow', TINT_RING, 'important');
+el.style.setProperty('border-radius', '4px');
+if (el.tagName === 'SPAN') el.style.setProperty('display', 'inline-block');
+tinted.push({ el });
+}
+
+function tintTarget(el) {
+if (!el) return null;
+if (isChoiceEl(el)) {
+const lab = el.closest('label')
+|| el.closest('.docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, [role=radio], [role=checkbox], li');
+if (lab) {
+const t = lab.querySelector('[dir="auto"], .docssharedWizToggleLabeledPrimaryText span, .freebirdFormviewerViewItemsRadioLabel span, span:last-of-type');
+return t || lab;
+}
+return el.parentElement || el;
+}
+if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el;
+return el;
+}
+
+function tintAnswers() {
+clearTint();
+steps.forEach(s => {
+if (!TINT_ACTIONS.has(s.action) || s.blank) return;
+paint(tintTarget(idMap.get(String(s.id))));
+});
+}
+
+function tintDocAnswers() {
+clearTint();
+const lines = [...document.querySelectorAll('.kix-lineview')];
+if (!lines.length) return;
+
+steps.forEach(s => {
+  if (s.blank || !['insert', 'type', 'replace'].includes(s.action) || !s.value) return;
+  const segments = String(s.value).split('\n').map(x => norm(x).slice(0, 28)).filter(x => x.length > 3);
+  for (const seg of segments) {
+    for (const line of lines) {
+      if (norm(line.textContent).includes(seg) && !tinted.some(t => t.el === line)) paint(line, 'doc');
+    }
+  }
+});
+
+}
+
+/* ═══════════════════════ auto submit ═══════════════════════ */
+const submitPick = () => [...document.querySelectorAll('button, [role=button], input[type=submit]')]
+.filter(b => visible(b) && !host?.contains(b))
+.find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
+
+async function autoSubmit() {
+const bodyText = () => document.body?.innerText || '';
+if (/your response has been recorded|response has been recorded/i.test(bodyText())) return 'already';
+
+const b = submitPick();
+if (!b) return false;
+await tap(b);
+await sleep(850);
+
+for (let i = 0; i < 3; i++) {
+  const confirm = [...document.querySelectorAll('button, [role=button]')]
+    .filter(x => x !== b && visible(x) && !host?.contains(x))
+    .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
+  if (!confirm) break;
+  await tap(confirm);
+  await sleep(850);
+}
+
+return waitFor(() => /response has been recorded/i.test(bodyText()), 4000, 150);
+
+}
+
+/* ═══════════════════════ marks ═══════════════════════ */
+function clearMarks() {
+cancelAnimationFrame(markRaf);
+marks.forEach(m => m?.remove());
+marks = [];
+}
+
+const markEl = s => {
+if (s.action === 'replace' && adapter.id === 'docs') return null;
+return idMap.get(String(s.id)) || (isIdless(s) ? docTarget() : null);
+};
+
+function positionMarks() {
+steps.forEach((s, i) => {
+const box = marks[i];
+const el = markEl(s);
+if (!box) return;
+if (!el || !el.isConnected) { box.style.display = 'none'; return; }
+const r = el.getBoundingClientRect();
+box.style.display = r.width < 2 ? 'none' : 'block';
+box.style.top = r.top + 'px';
+box.style.left = r.left + 'px';
+box.style.width = r.width + 'px';
+box.style.height = r.height + 'px';
+});
+}
+
+function trackMarks() {
+cancelAnimationFrame(markRaf);
+const until = performance.now() + 700;
+const loop = () => {
+positionMarks();
+if (performance.now() < until) markRaf = requestAnimationFrame(loop);
+};
+markRaf = requestAnimationFrame(loop);
+}
+
+function drawMarks() {
+clearMarks();
+steps.forEach((s, i) => {
+const el = markEl(s);
+if (!el || !el.isConnected) { marks.push(null); return; }
+const box = document.createElement('div');
+box.className = 'mk' + (checks[i] && !checks[i].ok ? ' bad' : '');
+setHTML(box, <span>${i + 1}</span>);
+document.documentElement.appendChild(box);
+marks.push(box);
+});
+positionMarks();
+}
+
+/* ═══════════════════════ execution ═══════════════════════ */
+function readBack(el) {
+if (adapter.readBack) return adapter.readBack(el);
+const role = el.getAttribute('role');
+const on = isOn(el);
+if (on !== null) return String(on);
+if (el.isContentEditable) return el.innerText || '';
+if (el.tagName === 'SELECT' || role === 'listbox') return el.value ?? el.innerText ?? '';
+return el.value ?? el.innerText ?? '';
+}
+
+function isTextField(el) {
+if (!el) return false;
+if (el.isContentEditable) return true;
+if (el.tagName === 'TEXTAREA') return true;
+return el.tagName === 'INPUT' && !['radio', 'checkbox', 'submit', 'button'].includes(el.type);
+}
+
+async function perform(s, el, prevValue) {
+switch (s.action) {
+case 'type':
+case 'insert': {
+const replace = s.action === 'type';
+const atEnd = s.action === 'insert' || adapter.id === 'docs';
+const v = s.value || '';
+if (adapter.typeInto && adapter !== genericAdapter) return adapter.typeInto(el, v, atEnd, replace);
+if (el && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
+await insertEditable(el, v, atEnd, replace);
+return;
+}
+await typeIntoInput(el, v);
+return;
+}
+case 'replace': {
+if (!adapter.replace) throw new Error('gaps not supported here');
+const okr = await adapter.replace(el, s.id, s.value || '', s.label);
+if (!okr) throw new Error('gap not found');
+return true;
+}
+case 'fill':
+setNative(el, s.value || '');
+return;
+case 'select': {
+const want = norm(s.value);
+const opt = [...el.options].find(o => norm(o.text) === want || norm(o.value) === want)
+|| [...el.options].find(o => norm(o.text).includes(want));
+if (!opt) throw new Error('option missing');
+el.focus();
+el.value = opt.value;
+el.dispatchEvent(new Event('input', { bubbles: true }));
+el.dispatchEvent(new Event('change', { bubbles: true }));
+return;
+}
+case 'choose': {
+const want = norm(s.value);
+el.scrollIntoView({ block: 'center' });
+await tap(el);
+await sleep(230);
+const opts = [...document.querySelectorAll('[role=option], .quantumWizMenuPaperselectOption, [data-value]')].filter(visible);
+const hit = opts.find(o => norm(o.innerText || o.textContent) === want)
+|| opts.find(o => norm(o.innerText || o.textContent).includes(want));
+if (!hit) throw new Error(option "${cut(s.value, 22)}" not found);
+await tap(hit);
+await sleep(160);
+return;
+}
+case 'check': {
+const want = norm(s.value || 'true') !== 'false';
+const settled = await setChecked(el, want);
+if (!settled) softNote = 'box would not change';
+return;
+}
+case 'answer': {
+if (isTextField(el)) {
+if (s.value) await typeIntoInput(el, s.value);
+} else {
+const landed = await answerTap(el);
+if (!landed) softNote = 'clicked, no visible change';
+}
+return true;
+}
+case 'click':
+await tap(el);
+return;
+case 'advance': {
+const t = el || [...document.querySelectorAll('button, [role=button]')]
+.filter(b => visible(b) && !host?.contains(b))
+.find(b => ADVANCE_RE.test((b.innerText || '').trim()));
+if (!t) return true;
+await tap(t);
+return;
+}
+case 'drag': {
+const dst = idMap.get(String(s.target));
+if (!dst) throw new Error('drop target missing');
+await dragTo(el, dst);
+return;
+}
+case 'scroll':
+el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+return;
+case 'wait':
+await sleep(Math.min(6000, Number(s.value) || 600));
+return;
+default:
+if (FORMATS.includes(s.action)) return adapter.format(s.action, s.value, prevValue);
+return;
+}
+}
+
+async function executePlan(done = new Set()) {
+if (adapter?.id === 'forms' && cfg.silentAnswers) {
+console.warn('[Page Pilot] Silent mode blocked form execution.');
+return { ok: 0, failed: 0, blanks: 0 };
+}
+const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 90, after: 100 });
+let ok = 0, failed = 0, blanks = 0;
+
+for (let i = 0; i < steps.length; i++) {
+  if (cancelled) break;
+  const s = steps[i];
+  const el = idMap.get(String(s.id));
+
+  if (!done.has(s)) {
+    if (s.action === 'note') {
+      note(i, 'ok', 'informational');
+    } else if (s.blank) {
+      note(i, 'skip', 'left blank');
+      blanks++;
+    } else if (!NO_ELEMENT.includes(s.action) && !isIdless(s) && (!el || !el.isConnected)) {
+      note(i, 'err', 'control left the page');
+      failed++;
+    } else if (checks[i] && !checks[i].ok) {
+      note(i, 'err', checks[i].reason);
+      failed++;
+    } else {
+      let prevValue = '';
+      for (let j = i - 1; j >= 0; j--) {
+        const p = steps[j];
+        if (['insert', 'replace', 'type', 'fill'].includes(p.action) && p.value) { prevValue = p.value; break; }
+        if (!FORMATS.includes(p.action)) break;
+      }
+
+      softNote = '';
+      try {
+        el?.scrollIntoView({ block: 'center' });
+        await sleep(pace.before);
+        if (cancelled) break;
+
+        const res = await perform(s, el, prevValue);
+        await sleep(pace.after);
+
+        let bad = false;
+        if (res === false) {
+          note(i, 'err', 'value did not reach the document');
+          failed++;
+          bad = true;
+        }
+        if (!bad && res === undefined && el && ['type', 'insert', 'fill', 'select', 'choose'].includes(s.action)) {
+          const probe = norm(cut(s.value || '', 40));
+          if (probe && !norm(readBack(el)).includes(probe)) {
+            note(i, 'err', 'value did not stick');
+            failed++;
+            bad = true;
+          }
+        }
+        if (!bad) {
+          done.add(s);
+          body.querySelector(`[data-row="${i}"]`)?.classList.add('ok');
+          const m = marks[i];
+          if (m) m.classList.add('done');
+          note(i, 'ok', softNote || 'done');
+          ok++;
+        }
+      } catch (e) {
+        note(i, 'err', e.message);
+        failed++;
+      }
+      await sleep(40);
+    }
+  }
+}
+return { ok, failed, blanks };
+
+}
+
+async function approve() {
+if (running || !steps.length) return;
+const id = ++runSeq;
+running = true; cancelled = false;
+root.getElementById('approve').disabled = true;
+root.getElementById('deny').className = 'btn stop';
+setHTML(root.getElementById('deny'), ${icon('square')} Stop);
+root.getElementById('deny').disabled = false;
+
+const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
+const auto = !!adapter.auto && cfg.autoRounds;
+const deadline = performance.now() + 30 * 60 * 1000;
+let ok = 0, failed = 0, blanked = 0, round = 1, halted = '';
+
+try {
+  while (!silentPreview && !cancelled && id === runSeq && round <= 200 && performance.now() < deadline) {
+    const r = await executePlan();
+    ok += r.ok; failed += r.failed; blanked += r.blanks;
+    if (!auto || cancelled || id !== runSeq) break;
+
+    setHTML(body, loading(`Round ${round} done · waiting for the next question…`));
+
+    let moved = false;
+    try {
+      moved = await waitForNextQuestion(sig, 3500);
+      if (!moved && !cancelled && id === runSeq) {
+        setHTML(body, loading(`Round ${round} done · trying to advance…`));
+        const pushed = await nudge();
+        if (pushed) moved = await waitForNextQuestion(sig, 10000);
+      }
+    } catch (e) { console.warn('[Page Pilot] advance failed', e); }
+
+    if (!moved || cancelled || id !== runSeq) {
+      if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
+      break;
+    }
+
+    round++;
     try {
       const snap = await scanAll();
-      const ctx = [
-        ctxFor(snap, 'Repair the failing steps.'),
-        '', 'Plan:', JSON.stringify(plan, null, 1),
-        '', 'These steps fail validation:', bad.join('\n'),
-        'Return the corrected full plan using only valid ids and option values. Keep every valid step.'
-      ].join('\n');
-      plan = await callModel(ctx, lastImages);
-      steps = (plan.steps || []).filter(s => s && s.action);
-      sanitizeSteps();
-      checks = preflight(); render(); drawMarks(); buttons(true);
-    } catch (e) {
-      showError(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /* ═══════════════════════ tint ═══════════════════════ */
-  const TINT_ACTIONS = new Set(['answer', 'check', 'choose', 'select', 'fill', 'type', 'insert', 'replace']);
-  const TINT_BG = 'rgba(132,140,158,.12)';
-  const TINT_RING = 'inset 0 0 0 1px rgba(132,140,158,.16)';
-  const TINT_DOC_BG = 'rgba(132,140,158,.085)';
-  const TINT_DOC_BAR = 'inset 2px 0 0 rgba(150,158,180,.55)';
-
-  function clearTint() {
-    for (const t of tinted) {
-      const el = t?.el;
-      if (!el) continue;
-      el.style.removeProperty('background-color');
-      el.style.removeProperty('box-shadow');
-      el.style.removeProperty('border-radius');
-      el.style.removeProperty('display');
-    }
-    tinted = [];
-  }
-
-  function paint(el, mode) {
-    if (!el || !el.isConnected) return;
-    if (mode === 'doc') {
-      el.style.setProperty('background-color', TINT_DOC_BG, 'important');
-      el.style.setProperty('box-shadow', TINT_DOC_BAR, 'important');
-      tinted.push({ el });
-      return;
-    }
-    el.style.setProperty('background-color', TINT_BG, 'important');
-    el.style.setProperty('box-shadow', TINT_RING, 'important');
-    el.style.setProperty('border-radius', '4px');
-    if (el.tagName === 'SPAN') el.style.setProperty('display', 'inline-block');
-    tinted.push({ el });
-  }
-
-  function tintTarget(el) {
-    if (!el) return null;
-    if (isChoiceEl(el)) {
-      const lab = el.closest('label')
-        || el.closest('.docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, [role=radio], [role=checkbox], li');
-      if (lab) {
-        const t = lab.querySelector('[dir="auto"], .docssharedWizToggleLabeledPrimaryText span, .freebirdFormviewerViewItemsRadioLabel span, span:last-of-type');
-        return t || lab;
+      if (id !== runSeq) break;
+      const ctx = ctxFor(snap, 'Answer the new question. Pick the correct option.');
+      let p = null;
+      for (let attempt = 0; attempt < 3 && !p && !cancelled && id === runSeq; attempt++) {
+        try { p = await callModel(ctx, snap.images); } catch { await sleep(500); }
       }
-      return el.parentElement || el;
-    }
-    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el;
-    return el;
-  }
-
-  function tintAnswers() {
-    clearTint();
-    steps.forEach(s => {
-      if (!TINT_ACTIONS.has(s.action) || s.blank) return;
-      paint(tintTarget(idMap.get(String(s.id))));
-    });
-  }
-
-  function tintDocAnswers() {
-    clearTint();
-    const lines = [...document.querySelectorAll('.kix-lineview')];
-    if (!lines.length) return;
-
-    steps.forEach(s => {
-      if (s.blank || !['insert', 'type', 'replace'].includes(s.action) || !s.value) return;
-      const segments = String(s.value).split('\n').map(x => norm(x).slice(0, 28)).filter(x => x.length > 3);
-      for (const seg of segments) {
-        for (const line of lines) {
-          if (norm(line.textContent).includes(seg) && !tinted.some(t => t.el === line)) paint(line, 'doc');
-        }
+      if (!p) {
+        halted = 'The model did not answer the next question.';
+        break;
       }
-    });
-  }
-
-  /* ═══════════════════════ auto submit ═══════════════════════ */
-  const submitPick = () => [...document.querySelectorAll('button, [role=button], input[type=submit]')]
-    .filter(b => visible(b) && !host?.contains(b))
-    .find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
-
-  async function autoSubmit() {
-    const bodyText = () => document.body?.innerText || '';
-    if (/your response has been recorded|response has been recorded/i.test(bodyText())) return 'already';
-
-    const b = submitPick();
-    if (!b) return false;
-    await tap(b);
-    await sleep(850);
-
-    for (let i = 0; i < 3; i++) {
-      const confirm = [...document.querySelectorAll('button, [role=button]')]
-        .filter(x => x !== b && visible(x) && !host?.contains(x))
-        .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
-      if (!confirm) break;
-      await tap(confirm);
-      await sleep(850);
-    }
-
-    return waitFor(() => /response has been recorded/i.test(bodyText()), 4000, 150);
-  }
-
-  /* ═══════════════════════ marks ═══════════════════════ */
-  function clearMarks() {
-    cancelAnimationFrame(markRaf);
-    marks.forEach(m => m?.remove());
-    marks = [];
-  }
-
-  const markEl = s => {
-    if (s.action === 'replace' && adapter.id === 'docs') return null;
-    return idMap.get(String(s.id)) || (isIdless(s) ? docTarget() : null);
-  };
-
-  function positionMarks() {
-    steps.forEach((s, i) => {
-      const box = marks[i];
-      const el = markEl(s);
-      if (!box) return;
-      if (!el || !el.isConnected) { box.style.display = 'none'; return; }
-      const r = el.getBoundingClientRect();
-      box.style.display = r.width < 2 ? 'none' : 'block';
-      box.style.top = r.top + 'px';
-      box.style.left = r.left + 'px';
-      box.style.width = r.width + 'px';
-      box.style.height = r.height + 'px';
-    });
-  }
-
-  function trackMarks() {
-    cancelAnimationFrame(markRaf);
-    const until = performance.now() + 700;
-    const loop = () => {
-      positionMarks();
-      if (performance.now() < until) markRaf = requestAnimationFrame(loop);
-    };
-    markRaf = requestAnimationFrame(loop);
-  }
-
-  function drawMarks() {
-    clearMarks();
-    steps.forEach((s, i) => {
-      const el = markEl(s);
-      if (!el || !el.isConnected) { marks.push(null); return; }
-      const box = document.createElement('div');
-      box.className = 'mk' + (checks[i] && !checks[i].ok ? ' bad' : '');
-      setHTML(box, `<span>${i + 1}</span>`);
-      document.documentElement.appendChild(box);
-      marks.push(box);
-    });
-    positionMarks();
-  }
-
-  /* ═══════════════════════ execution ═══════════════════════ */
-  function readBack(el) {
-    if (adapter.readBack) return adapter.readBack(el);
-    const role = el.getAttribute('role');
-    const on = isOn(el);
-    if (on !== null) return String(on);
-    if (el.isContentEditable) return el.innerText || '';
-    if (el.tagName === 'SELECT' || role === 'listbox') return el.value ?? el.innerText ?? '';
-    return el.value ?? el.innerText ?? '';
-  }
-
-  function isTextField(el) {
-    if (!el) return false;
-    if (el.isContentEditable) return true;
-    if (el.tagName === 'TEXTAREA') return true;
-    return el.tagName === 'INPUT' && !['radio', 'checkbox', 'submit', 'button'].includes(el.type);
-  }
-
-  async function perform(s, el, prevValue) {
-    switch (s.action) {
-      case 'type':
-      case 'insert': {
-        const replace = s.action === 'type';
-        const atEnd = s.action === 'insert' || adapter.id === 'docs';
-        const v = s.value || '';
-        if (adapter.typeInto && adapter !== genericAdapter) return adapter.typeInto(el, v, atEnd, replace);
-        if (el && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
-          await insertEditable(el, v, atEnd, replace);
-          return;
-        }
-        await typeIntoInput(el, v);
-        return;
-      }
-      case 'replace': {
-        if (!adapter.replace) throw new Error('gaps not supported here');
-        const okr = await adapter.replace(el, s.id, s.value || '', s.label);
-        if (!okr) throw new Error('gap not found');
-        return true;
-      }
-      case 'fill':
-        setNative(el, s.value || '');
-        return;
-      case 'select': {
-        const want = norm(s.value);
-        const opt = [...el.options].find(o => norm(o.text) === want || norm(o.value) === want)
-          || [...el.options].find(o => norm(o.text).includes(want));
-        if (!opt) throw new Error('option missing');
-        el.focus();
-        el.value = opt.value;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return;
-      }
-      case 'choose': {
-        const want = norm(s.value);
-        el.scrollIntoView({ block: 'center' });
-        await tap(el);
-        await sleep(230);
-        const opts = [...document.querySelectorAll('[role=option], .quantumWizMenuPaperselectOption, [data-value]')].filter(visible);
-        const hit = opts.find(o => norm(o.innerText || o.textContent) === want)
-          || opts.find(o => norm(o.innerText || o.textContent).includes(want));
-        if (!hit) throw new Error(`option "${cut(s.value, 22)}" not found`);
-        await tap(hit);
-        await sleep(160);
-        return;
-      }
-      case 'check': {
-        const want = norm(s.value || 'true') !== 'false';
-        const settled = await setChecked(el, want);
-        if (!settled) softNote = 'box would not change';
-        return;
-      }
-      case 'answer': {
-        if (isTextField(el)) {
-          if (s.value) await typeIntoInput(el, s.value);
+      steps = (p.steps || []).filter(s => s && s.action);
+      if (!steps.length) {
+        const again = await waitForNextQuestion(sig, 5000);
+        if (again) {
+          round--;
         } else {
-          const landed = await answerTap(el);
-          if (!landed) softNote = 'clicked, no visible change';
-        }
-        return true;
-      }
-      case 'click':
-        await tap(el);
-        return;
-      case 'advance': {
-        const t = el || [...document.querySelectorAll('button, [role=button]')]
-          .filter(b => visible(b) && !host?.contains(b))
-          .find(b => ADVANCE_RE.test((b.innerText || '').trim()));
-        if (!t) return true;
-        await tap(t);
-        return;
-      }
-      case 'drag': {
-        const dst = idMap.get(String(s.target));
-        if (!dst) throw new Error('drop target missing');
-        await dragTo(el, dst);
-        return;
-      }
-      case 'scroll':
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        return;
-      case 'wait':
-        await sleep(Math.min(6000, Number(s.value) || 600));
-        return;
-      default:
-        if (FORMATS.includes(s.action)) return adapter.format(s.action, s.value, prevValue);
-        return;
-    }
-  }
-
-  async function executePlan(done = new Set()) {
-    const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 90, after: 100 });
-    let ok = 0, failed = 0, blanks = 0;
-
-    for (let i = 0; i < steps.length; i++) {
-      if (cancelled) break;
-      const s = steps[i];
-      const el = idMap.get(String(s.id));
-
-      if (!done.has(s)) {
-        if (s.action === 'note') {
-          note(i, 'ok', 'informational');
-        } else if (s.blank) {
-          note(i, 'skip', 'left blank');
-          blanks++;
-        } else if (!NO_ELEMENT.includes(s.action) && !isIdless(s) && (!el || !el.isConnected)) {
-          note(i, 'err', 'control left the page');
-          failed++;
-        } else if (checks[i] && !checks[i].ok) {
-          note(i, 'err', checks[i].reason);
-          failed++;
-        } else {
-          let prevValue = '';
-          for (let j = i - 1; j >= 0; j--) {
-            const p = steps[j];
-            if (['insert', 'replace', 'type', 'fill'].includes(p.action) && p.value) { prevValue = p.value; break; }
-            if (!FORMATS.includes(p.action)) break;
-          }
-
-          softNote = '';
-          try {
-            el?.scrollIntoView({ block: 'center' });
-            await sleep(pace.before);
-            if (cancelled) break;
-
-            const res = await perform(s, el, prevValue);
-            await sleep(pace.after);
-
-            let bad = false;
-            if (res === false) {
-              note(i, 'err', 'value did not reach the document');
-              failed++;
-              bad = true;
-            }
-            if (!bad && res === undefined && el && ['type', 'insert', 'fill', 'select', 'choose'].includes(s.action)) {
-              const probe = norm(cut(s.value || '', 40));
-              if (probe && !norm(readBack(el)).includes(probe)) {
-                note(i, 'err', 'value did not stick');
-                failed++;
-                bad = true;
-              }
-            }
-            if (!bad) {
-              done.add(s);
-              body.querySelector(`[data-row="${i}"]`)?.classList.add('ok');
-              const m = marks[i];
-              if (m) m.classList.add('done');
-              note(i, 'ok', softNote || 'done');
-              ok++;
-            }
-          } catch (e) {
-            note(i, 'err', e.message);
-            failed++;
-          }
-          await sleep(40);
-        }
-      }
-    }
-    return { ok, failed, blanks };
-  }
-
-  async function approve() {
-    if (running || !steps.length) return;
-    const id = ++runSeq;
-    running = true; cancelled = false;
-    root.getElementById('approve').disabled = true;
-    root.getElementById('deny').className = 'btn stop';
-    setHTML(root.getElementById('deny'), `${icon('square')} Stop`);
-    root.getElementById('deny').disabled = false;
-
-    const auto = !!adapter.auto && cfg.autoRounds;
-    const deadline = performance.now() + 30 * 60 * 1000;
-    let ok = 0, failed = 0, blanked = 0, round = 1, halted = '';
-
-    try {
-      while (!cancelled && id === runSeq && round <= 200 && performance.now() < deadline) {
-        const r = await executePlan();
-        ok += r.ok; failed += r.failed; blanked += r.blanks;
-        if (!auto || cancelled || id !== runSeq) break;
-
-        setHTML(body, loading(`Round ${round} done · waiting for the next question…`));
-
-        let moved = false;
-        try {
-          moved = await waitForNextQuestion(sig, 3500);
-          if (!moved && !cancelled && id === runSeq) {
-            setHTML(body, loading(`Round ${round} done · trying to advance…`));
-            const pushed = await nudge();
-            if (pushed) moved = await waitForNextQuestion(sig, 10000);
-          }
-        } catch (e) { console.warn('[Page Pilot] advance failed', e); }
-
-        if (!moved || cancelled || id !== runSeq) {
-          if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
+          halted = 'The next question had nothing to answer.';
           break;
         }
-
-        round++;
-        try {
-          const snap = await scanAll();
-          if (id !== runSeq) break;
-          const ctx = ctxFor(snap, 'Answer the new question. Pick the correct option.');
-          let p = null;
-          for (let attempt = 0; attempt < 3 && !p && !cancelled && id === runSeq; attempt++) {
-            try { p = await callModel(ctx, snap.images); } catch { await sleep(500); }
-          }
-          if (!p) {
-            halted = 'The model did not answer the next question.';
-            break;
-          }
-          steps = (p.steps || []).filter(s => s && s.action);
-          if (!steps.length) {
-            const again = await waitForNextQuestion(sig, 5000);
-            if (again) {
-              round--;
-            } else {
-              halted = 'The next question had nothing to answer.';
-              break;
-            }
-          } else {
-            checks = preflight();
-            render(); drawMarks();
-          }
-        } catch (e) {
-          halted = e?.message || 'Something went wrong on the next question.';
-          break;
-        }
-        await sleep(220);
+      } else {
+        checks = preflight();
+        render(); drawMarks();
       }
-      if (!cancelled && id === runSeq && performance.now() >= deadline) halted = 'Hit the 30 minute cap.';
     } catch (e) {
-      halted = e?.message || 'The run stopped unexpectedly.';
-    } finally {
-      if (id === runSeq) {
-        running = false;
-        root.getElementById('approve').disabled = false;
-        setHTML(root.getElementById('approve'), `${icon('check')} Approve &amp; run`);
-        root.getElementById('deny').className = 'btn ghost';
-        setHTML(root.getElementById('deny'), `${icon('x')} Deny`);
-      }
+      halted = e?.message || 'Something went wrong on the next question.';
+      break;
     }
-
-    if (id !== runSeq) return;
-
-    if (adapter.id === 'forms') { try { await enforceMulti(); } catch {} }
-
-    if (hasRunOptions() && cfg.silentAnswers) {
-      refreshIds();
-      if (adapter.id === 'docs') tintDocAnswers();
-      else tintAnswers();
-    }
-
-    let submitted = false;
-    if (adapter.blocks && !adapter.keepSubmit && cfg.autoSubmit && !cfg.silentAnswers && !cancelled) {
-      try { submitted = (await autoSubmit()) === true; } catch {}
-    }
-
-    const cov = answered();
-    const blankNote = blanked ? ` · ${blanked} left blank` : '';
-
-    if (hasRunOptions() && cfg.silentAnswers) {
-      if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
-      if (failed) appendHTML(body, `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>Answers are highlighted where they landed.</div>`);
-      if (blanked) appendHTML(body, `<div class="box warn"><b>${icon('alert')} ${blanked} left blank</b>No answer could be inferred.</div>`);
-      appendHTML(body, `<div class="row" style="margin-top:10px"><button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
-      body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
-      return;
-    }
-
-    if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
-    if (submitted) appendHTML(body, `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${icon('check')} Form submitted</b></div>`);
-
-    const verdict = failed === 0
-      ? `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${TICK} ${auto ? `${round} round${round === 1 ? '' : 's'}` : 'Clean run'}</b>${ok} step${ok === 1 ? '' : 's'} applied${blankNote}${cov ? ` · ${cov.total - cov.left}/${cov.total} questions answered` : ''}.</div>`
-      : `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>${ok} applied${blankNote}. Review the marked rows.</div>`;
-    appendHTML(body, verdict + `<div class="row" style="margin-top:10px">
-      <button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
-    body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
+    await sleep(220);
   }
-
-  function deny() {
-    if (running) { cancelled = true; abortAll(); hideAuto(); return; }
-    abortAll();
-    setBusy(false);
-    clearMarks(); clearTint();
-    steps = []; checks = []; plan = null;
-    welcome();
+  if (!cancelled && id === runSeq && performance.now() >= deadline) halted = 'Hit the 30 minute cap.';
+} catch (e) {
+  halted = e?.message || 'The run stopped unexpectedly.';
+} finally {
+  if (id === runSeq) {
+    running = false;
+    root.getElementById('approve').disabled = false;
+    setHTML(root.getElementById('approve'), `${icon('check')} Approve &amp; run`);
+    root.getElementById('deny').className = 'btn ghost';
+    setHTML(root.getElementById('deny'), `${icon('x')} Deny`);
   }
+}
 
-  /* ═══════════════════════ hotkeys ═══════════════════════ */
-  function onKey(e) {
-    if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
-      e.preventDefault(); e.stopPropagation();
-      autoRun();
-      return;
-    }
-    if (e.ctrlKey && e.altKey && (e.code === 'KeyP' || (e.key || '').toLowerCase() === 'p')) {
-      e.preventDefault(); e.stopPropagation();
-      toggle();
-      return;
-    }
-    if (e.key === 'Escape' && host && panel && panel.style.display !== 'none' && document.activeElement !== input) close();
-  }
+if (id !== runSeq) return;
 
-  function bindDoc(doc) {
-    if (!doc || doc.__vppBound) return;
-    doc.__vppBound = true;
-    doc.addEventListener('keydown', onKey, true);
-  }
+if (adapter.id === 'forms' && !silentPreview) { try { await enforceMulti(); } catch {} }
 
-  function bindFrames() {
-    bindDoc(document);
-    for (const f of document.querySelectorAll('iframe')) {
-      try {
-        if (f.contentDocument) {
-          bindDoc(f.contentDocument);
-          f.addEventListener('load', () => { try { bindDoc(f.contentDocument); } catch {} }, { once: true });
-        }
-      } catch {}
-    }
-  }
+if (hasRunOptions() && cfg.silentAnswers) {
+  refreshIds();
+  if (adapter.id === 'docs') tintDocAnswers();
+  else tintAnswers();
+}
 
-  /* ═══════════════════════ boot ═══════════════════════ */
-  bindFrames();
+let submitted = false;
+if (adapter.blocks && !adapter.keepSubmit && cfg.autoSubmit && !cfg.silentAnswers && !cancelled) {
+  try { submitted = (await autoSubmit()) === true; } catch {}
+}
 
-  let mo = 0;
-  new MutationObserver(() => {
-    if (mo) return;
-    mo = setTimeout(() => { mo = 0; bindFrames(); }, 220);
-  }).observe(document.documentElement, { childList: true, subtree: true });
+const cov = answered();
+const blankNote = blanked ? ` · ${blanked} left blank` : '';
 
-  addEventListener('scroll', () => { if (marks.length) trackMarks(); }, { passive: true });
-  addEventListener('resize', () => {
-    if (marks.length) positionMarks();
-    placePanel();
-    savePos();
-  });
+if (hasRunOptions() && cfg.silentAnswers) {
+  if (silentPreview) appendHTML(body, `<div class="box warn"><b>${icon('eye')} Preview only</b>Silent mode prevented all form changes. Turn silent mode off to enter answers.</div>`);
+  if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
+  if (failed) appendHTML(body, `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>Answers are highlighted where they landed.</div>`);
+  if (blanked) appendHTML(body, `<div class="box warn"><b>${icon('alert')} ${blanked} left blank</b>No answer could be inferred.</div>`);
+  appendHTML(body, `<div class="row" style="margin-top:10px"><button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
+  body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
+  return;
+}
 
-  setInterval(() => {
-    if (!busy || running) return;
-    if (Date.now() - busySince < 120000) return;
-    if (activeAborts.size) return;
-    setBusy(false);
-    if (panel && panel.style.display !== 'none') {
-      appendHTML(body, `<div class="box warn"><b>${icon('alert')} That stalled</b>Reset after two minutes. Try again.</div>`);
-      buttons(!!steps.length);
-    }
-  }, 5000);
+if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
+if (submitted) appendHTML(body, `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${icon('check')} Form submitted</b></div>`);
 
-  build();
-  panel.style.display = 'none';
-  applyTheme();
-  console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a4f8;font-weight:700');
+const verdict = failed === 0
+  ? `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${TICK} ${auto ? `${round} round${round === 1 ? '' : 's'}` : 'Clean run'}</b>${ok} step${ok === 1 ? '' : 's'} applied${blankNote}${cov ? ` · ${cov.total - cov.left}/${cov.total} questions answered` : ''}.</div>`
+  : `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>${ok} applied${blankNote}. Review the marked rows.</div>`;
+appendHTML(body, verdict + `<div class="row" style="margin-top:10px">
+  <button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
+body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
+
+}
+
+function deny() {
+if (running) { cancelled = true; abortAll(); hideAuto(); return; }
+abortAll();
+setBusy(false);
+clearMarks(); clearTint();
+steps = []; checks = []; plan = null;
+welcome();
+}
+
+/* ═══════════════════════ hotkeys ═══════════════════════ */
+function onKey(e) {
+if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
+e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+autoRun();
+return;
+}
+if (e.ctrlKey && e.altKey && (e.code === 'KeyP' || (e.key || '').toLowerCase() === 'p')) {
+e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+toggle();
+return;
+}
+if (e.key === 'Escape' && host && panel && panel.style.display !== 'none' && document.activeElement !== input) close();
+}
+
+function bindDoc(doc) {
+if (!doc || doc.__vppBound) return;
+doc.__vppBound = true;
+doc.addEventListener('keydown', onKey, true);
+}
+
+function bindFrames() {
+bindDoc(document);
+for (const f of document.querySelectorAll('iframe')) {
+try {
+if (f.contentDocument) {
+bindDoc(f.contentDocument);
+f.addEventListener('load', () => { try { bindDoc(f.contentDocument); } catch {} }, { once: true });
+}
+} catch {}
+}
+}
+
+/* ═══════════════════════ boot ═══════════════════════ */
+bindFrames();
+
+let mo = 0;
+new MutationObserver(() => {
+if (mo) return;
+mo = setTimeout(() => { mo = 0; bindFrames(); }, 220);
+}).observe(document.documentElement, { childList: true, subtree: true });
+
+addEventListener('scroll', () => { if (marks.length) trackMarks(); }, { passive: true });
+addEventListener('resize', () => {
+if (marks.length) positionMarks();
+placePanel();
+savePos();
+});
+
+setInterval(() => {
+if (!busy || running) return;
+if (Date.now() - busySince < 120000) return;
+if (activeAborts.size) return;
+setBusy(false);
+if (panel && panel.style.display !== 'none') {
+appendHTML(body, <div class="box warn"><b>${icon('alert')} That stalled</b>Reset after two minutes. Try again.</div>);
+buttons(!!steps.length);
+}
+}, 5000);
+
+build();
+panel.style.display = 'none';
+applyTheme();
+console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a4f8;font-weight:700');
 })();
