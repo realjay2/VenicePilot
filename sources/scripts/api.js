@@ -3,17 +3,17 @@
 if (window.__vpp) return;
 window.__vpp = true;
 
-/* ═══════════════════════ trusted types v4 ═══════════════════════ */
+/* ═══════════════════════ trusted types v3 ═══════════════════════ */
 const ttPolicy = (() => {
-const TT = (typeof unsafeWindow !== 'undefined' && unsafeWindow.trustedTypes) || window.trustedTypes;
-if (!TT || typeof TT.createPolicy !== 'function') return null;
-const opts = { createHTML: s => s, createScript: s => s, createScriptURL: s => s };
-const names = ['default', 'vpp', 'page-pilot', 'pilot', 'ui'];
-for (let i = 0; i < 10; i++) names.push('vpp-' + Math.random().toString(36).slice(2, 9));
-for (const n of names) {
-try { return TT.createPolicy(n, opts); } catch {}
-}
-return null;
+  const TT = (typeof unsafeWindow !== 'undefined' && unsafeWindow.trustedTypes) || window.trustedTypes;
+  if (!TT || typeof TT.createPolicy !== 'function') return null;
+  const opts = { createHTML: s => s, createScript: s => s, createScriptURL: s => s };
+  const names = ['default', 'vpp', 'page-pilot', 'pilot', 'ui'];
+  for (let i = 0; i < 10; i++) names.push('vpp-' + Math.random().toString(36).slice(2, 9));
+  for (const n of names) {
+    try { return TT.createPolicy(n, opts); } catch {}
+  }
+  return null;
 })();
 
 const asHTML = s => { try { return ttPolicy ? ttPolicy.createHTML(s) : s; } catch { return s; } };
@@ -21,44 +21,47 @@ const asScript = s => { try { return ttPolicy ? ttPolicy.createScript(s) : s; } 
 const asURL = s => { try { return ttPolicy ? ttPolicy.createScriptURL(s) : s; } catch { return s; } };
 
 function setHTML(el, str) {
-if (!el) return;
-try { el.innerHTML = asHTML(str); return; } catch {}
-const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
-el.replaceChildren(...[...d.body.childNodes].map(n => document.importNode(n, true)));
+  if (!el) return;
+  try { el.innerHTML = asHTML(str); return; } catch {}
+  const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
+  el.replaceChildren(...[...d.body.childNodes].map(n => document.importNode(n, true)));
 }
 
 function appendHTML(el, str) {
-if (!el) return;
-const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
-el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
+  if (!el) return;
+  const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
+  el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
 }
 
 /* ═══════════════════════ storage ═══════════════════════ */
 const bridge = window.__vppGM;
 const storageSubs = new Set();
 const gstore = (bridge && typeof bridge.get === 'function' && typeof bridge.set === 'function')
-? {
-shared: true,
-get: (k, d) => { try { const v = bridge.get(k, d); return v == null ? d : v; } catch { return d; } },
-set: (k, v) => { try { bridge.set(k, v); } catch (e) { console.warn('[Page Pilot] shared storage write failed', e); } },
-subscribe: fn => typeof bridge.subscribe === 'function' ? bridge.subscribe(fn) : () => {}
-}
-: {
-shared: false,
-get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
-set: (k, v) => { try { localStorage.setItem(k, v); } catch {} try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {} },
-subscribe: fn => { storageSubs.add(fn); return () => storageSubs.delete(fn); }
-};
+  ? {
+      shared: true,
+      get: (k, d) => { try { const v = bridge.get(k, d); return v == null ? d : v; } catch { return d; } },
+      set: (k, v) => { try { bridge.set(k, v); } catch (e) { console.warn('[Page Pilot] shared storage write failed', e); } },
+      subscribe: fn => typeof bridge.subscribe === 'function' ? bridge.subscribe(fn) : () => {}
+    }
+  : {
+      shared: false,
+      get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
+      set: (k, v) => {
+        try { localStorage.setItem(k, v); } catch {}
+        try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {}
+      },
+      subscribe: fn => { storageSubs.add(fn); return () => storageSubs.delete(fn); }
+    };
 if (!gstore.shared) {
-addEventListener('storage', e => {
-if (!e.key) return;
-for (const fn of storageSubs) { try { fn(e.key, e.newValue, true); } catch {} }
-});
-try {
-const bc = new BroadcastChannel('vpp-global-settings');
-bc.onmessage = e => { const d = e.data || {}; for (const fn of storageSubs) { try { fn(d.key, d.value, true); } catch {} } };
-window.__vppStorageChannel = bc;
-} catch {}
+  addEventListener('storage', e => {
+    if (!e.key) return;
+    for (const fn of storageSubs) { try { fn(e.key, e.newValue, true); } catch {} }
+  });
+  try {
+    const bc = new BroadcastChannel('vpp-global-settings');
+    bc.onmessage = e => { const d = e.data || {}; for (const fn of storageSubs) { try { fn(d.key, d.value, true); } catch {} } };
+    window.__vppStorageChannel = bc;
+  } catch {}
 }
 
 /* ═══════════════════════ config ═══════════════════════ */
@@ -67,135 +70,133 @@ const POS_KEY = 'vpp.pos.v1';
 const MODEL = 'gemini-3.5-flash-lite';
 
 const DEFAULTS = {
-apiKey: '', model: MODEL,
-maxElements: 200, maxText: 9000,
-includeText: true, includeImages: true,
-review: true, autoRounds: true, typeSpeed: 0,
-silentAnswers: false, autoSubmit: false,
-theme: 'glass', motion: true, quizDelay: 120
+  apiKey: '', model: MODEL,
+  maxElements: 200, maxText: 9000,
+  includeText: true, includeImages: true,
+  review: true, autoRounds: true, typeSpeed: 0,
+  silentAnswers: false, autoSubmit: false,
+  theme: 'glass', motion: true, quizDelay: 120
 };
 
 const store = {
-read() {
-try {
-const raw = gstore.get(CFG_KEY, null);
-const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
-v.model = MODEL;
-return v;
-} catch { return { ...DEFAULTS }; }
-},
-write(v) {
-const copy = { ...v, model: MODEL };
-try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
-}
+  read() {
+    try {
+      const raw = gstore.get(CFG_KEY, null);
+      const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
+      v.model = MODEL;
+      return v;
+    } catch { return { ...DEFAULTS }; }
+  },
+  write(v) {
+    const copy = { ...v, model: MODEL };
+    try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
+  }
 };
 let cfg = store.read();
 let settingsOpen = false;
 gstore.subscribe?.((key, value) => {
-if (key === CFG_KEY) {
-try {
-const incoming = { ...DEFAULTS, ...(typeof value === 'string' ? JSON.parse(value) : value || {}) };
-incoming.model = MODEL;
-incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
-incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
-cfg = incoming;
-if (!settingsOpen) draft = { ...cfg };
-applyTheme();
-if (settingsOpen && body) {
-const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion' };
-for (const [id, keyName] of Object.entries(fields)) {
-const el = body.querySelector('#' + id);
-if (!el || document.activeElement === el) continue;
-if (el.type === 'checkbox') el.checked = !!cfg[keyName]; else el.value = cfg[keyName] ?? '';
-}
-}
-} catch (e) { console.warn('[Page Pilot] ignored invalid synced settings', e); }
-} else if (key === POS_KEY) {
-try {
-const next = typeof value === 'string' ? JSON.parse(value) : value;
-if (Number.isFinite(next?.left) && Number.isFinite(next?.top)) {
-pos = next;
-if (panel && panel.style.display !== 'none') placePanel();
-}
-} catch {}
-}
+  if (key === CFG_KEY) {
+    try {
+      const incoming = { ...DEFAULTS, ...(typeof value === 'string' ? JSON.parse(value) : value || {}) };
+      incoming.model = MODEL;
+      incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
+      incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
+      cfg = incoming;
+      if (!settingsOpen) draft = { ...cfg };
+      applyTheme();
+      if (settingsOpen && body) {
+        const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion' };
+        for (const [id, keyName] of Object.entries(fields)) {
+          const el = body.querySelector('#' + id);
+          if (!el || document.activeElement === el) continue;
+          if (el.type === 'checkbox') el.checked = !!cfg[keyName]; else el.value = cfg[keyName] ?? '';
+        }
+      }
+    } catch (e) { console.warn('[Page Pilot] ignored invalid synced settings', e); }
+  } else if (key === POS_KEY) {
+    try {
+      const next = typeof value === 'string' ? JSON.parse(value) : value;
+      if (Number.isFinite(next?.left) && Number.isFinite(next?.top)) {
+        pos = next;
+        if (panel && panel.style.display !== 'none') placePanel();
+      }
+    } catch {}
+  }
 });
 
 let pos = (() => {
-try {
-const raw = gstore.get(POS_KEY, '');
-if (!raw) return null;
-const p = JSON.parse(raw);
-return Number.isFinite(p?.left) && Number.isFinite(p?.top) ? p : null;
-} catch { return null; }
+  try {
+    const raw = gstore.get(POS_KEY, '');
+    if (!raw) return null;
+    const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Number.isFinite(p?.left) && Number.isFinite(p?.top) ? p : null;
+  } catch { return null; }
 })();
 
 const savePos = () => {
-if (!panel) return;
-const l = parseFloat(panel.style.left);
-const t = parseFloat(panel.style.top);
-if (!Number.isFinite(l) || !Number.isFinite(t)) return;
-pos = { left: l, top: t };
-try { gstore.set(POS_KEY, JSON.stringify(pos)); } catch {}
+  if (!panel) return;
+  const l = parseFloat(panel.style.left);
+  const t = parseFloat(panel.style.top);
+  if (!Number.isFinite(l) || !Number.isFinite(t)) return;
+  pos = { left: l, top: t };
+  try { gstore.set(POS_KEY, JSON.stringify(pos)); } catch {}
 };
 
 /* ═══════════════════════ helpers ═══════════════════════ */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&', '<': '<', '>': '>', '"': '"' }[c]));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
 const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 const flat = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = s => String(s ?? '').replace(/\u200b/g, '');
 
 async function waitFor(fn, ms = 1300, step = 55) {
-const end = performance.now() + ms;
-while (performance.now() < end) {
-if (fn()) return true;
-await sleep(step);
-}
-return !!fn();
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    if (fn()) return true;
+    await sleep(step);
+  }
+  return !!fn();
 }
 
 const VIEW = (() => {
-const cands = [];
-try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow) cands.push(unsafeWindow); } catch {}
-try { if (document.defaultView) cands.push(document.defaultView); } catch {}
-for (const w of cands) {
-try { new MouseEvent('vpptest', { view: w }); return w; } catch {}
-}
-return null;
+  const cands = [];
+  try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow) cands.push(unsafeWindow); } catch {}
+  try { if (document.defaultView) cands.push(document.defaultView); } catch {}
+  for (const w of cands) {
+    try { new MouseEvent('vpptest', { view: w }); return w; } catch {}
+  }
+  return null;
 })();
 
 function uiEvent(target, type, { x = 0, y = 0, buttons = 0, pointer = false } = {}) {
-if (!target) return null;
-const Ctor = pointer && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
-const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons };
-if (pointer) { init.pointerId = 1; init.pointerType = 'mouse'; init.isPrimary = true; }
-if (VIEW) init.view = VIEW;
+  if (!target) return null;
+  const Ctor = pointer && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+  const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, buttons };
+  if (pointer) { init.pointerId = 1; init.pointerType = 'mouse'; init.isPrimary = true; }
+  if (VIEW) init.view = VIEW;
 
-let ev = null;
-try {
-  ev = new Ctor(type, init);
-} catch {
+  let ev = null;
   try {
-    delete init.view;
     ev = new Ctor(type, init);
   } catch {
-    try { ev = new MouseEvent(type.replace(/^pointer/, 'mouse'), { bubbles: true, cancelable: true, clientX: x, clientY: y }); } catch { return null; }
+    try {
+      delete init.view;
+      ev = new Ctor(type, init);
+    } catch {
+      try { ev = new MouseEvent(type.replace(/^pointer/, 'mouse'), { bubbles: true, cancelable: true, clientX: x, clientY: y }); } catch { return null; }
+    }
   }
+  try { target.dispatchEvent(ev); } catch {}
+  return ev;
 }
-try { target.dispatchEvent(ev); } catch {}
-return ev;
-
-}
-
 
 const LUCIDE = {
   sparkles: `<path d="m12 3 1.9 4.7 4.7 1.9-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9Z"/><path d="M19 15v4M21 17h-4M5 3v3M6.5 4.5h-3"/>`,
   search: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`,
   x: `<path d="M18 6 6 18M6 6l12 12"/>`,
   check: `<path d="M20 6 9 17l-5-5"/>`,
-  settings: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>`,
+  settings: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>`,
   shield: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>`,
   alert: `<path d="m10.3 3.9-8.5 14.1A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>`,
   square: `<rect x="4" y="4" width="16" height="16" rx="2.5"/>`,
@@ -215,40 +216,43 @@ const LUCIDE = {
   arrow: `<path d="M5 12h14M13 6l6 6-6 6"/>`,
   play: `<path d="M6 4l14 8-14 8z"/>`,
   clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
-  lock: `<rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`
+  lock: `<rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`,
+  eye: `<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>`
 };
-
-const icon = (n, s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[n] || ''}</svg>`;
+const icon = (n, s = 15) =>
+  `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[n] || ''}</svg>`;
 
 const TICK = `<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5 9.7 17.7 19.7 6.6"/></svg>`;
-
 const LOGO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 14.6 9l6.4 2.6-6.4 2.6L12 20.6 9.4 14.2 3 11.6 9.4 9Z"/></svg>`;
+
+/* ═══════════════════════ state ═══════════════════════ */
 let host, root, panel, body, input, autoPill;
 let running = false, cancelled = false, busy = false, busySince = 0;
 let runSeq = 0, lastAutoPress = 0;
 let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
 let markRaf = 0, sig = '', lastImages = [], softNote = '', tinted = [], docLen = 0;
 let glassLens = null, glassBusy = false;
+let draft = null;
 const activeAborts = new Set();
 
 const setBusy = v => { busy = !!v; busySince = v ? Date.now() : 0; };
 
 function abortAll() {
-for (const c of activeAborts) { try { c.abort(); } catch {} }
-activeAborts.clear();
+  for (const c of activeAborts) { try { c.abort(); } catch {} }
+  activeAborts.clear();
 }
 
 /* ═══════════════════════ styles ═══════════════════════ */
 const CSS = `
 .vpp-root { all: initial; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-z-index: 2147483647; pointer-events: none; direction: ltr;
---ink:#f0f2f6; --dim:#a3aab8; --faint:#767d8c;
---ok:#6fe0a6; --warn:#f3bd6a; --bad:#f78b8b; --accent:#b6a4f8;
---line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.16);
---card:rgba(255,255,255,.055); --card-2:rgba(255,255,255,.10);
-font-family: -apple-system, "SF Pro Text", ui-sans-serif, "Segoe UI", Inter, system-ui, sans-serif;
-font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
--webkit-font-smoothing: antialiased; }
+  z-index: 2147483647; pointer-events: none; direction: ltr;
+  --ink:#f0f2f6; --dim:#a3aab8; --faint:#767d8c;
+  --ok:#6fe0a6; --warn:#f3bd6a; --bad:#f78b8b; --accent:#b6a4f8;
+  --line:rgba(255,255,255,.09); --line-2:rgba(255,255,255,.16);
+  --card:rgba(255,255,255,.055); --card-2:rgba(255,255,255,.10);
+  font-family: -apple-system, "SF Pro Text", ui-sans-serif, "Segoe UI", Inter, system-ui, sans-serif;
+  font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
+  -webkit-font-smoothing: antialiased; }
 .vpp-root * { box-sizing: border-box; font-family: inherit; }
 .vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
 
@@ -407,7 +411,7 @@ font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
 .vpp-root .send:hover:not(:disabled) { background: #fff; color: #0d0f16; transform: rotate(-8deg) scale(1.06); }
 .vpp-root .send:disabled { opacity: .34; cursor: not-allowed; }
 
-/* ── settings sheet ── */
+/* settings sheet */
 .vpp-root .set { display: grid; gap: 13px; }
 .vpp-root .tabs { position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
   gap: 2px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.30);
@@ -484,7 +488,7 @@ font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
 .vpp-root .hint { font-size: 10.5px; color: var(--faint); line-height: 1.55; }
 .vpp-root .hint a { color: #ccd1dc; }
 
-/* ── dark theme ── */
+/* dark theme */
 .vpp-root.dark .wrap { background: #101218; -webkit-backdrop-filter: none; backdrop-filter: none;
   border-color: #23262f; box-shadow: 0 26px 64px -26px rgba(0,0,0,.95); }
 .vpp-root.dark header { background: #15171e; }
@@ -496,7 +500,7 @@ font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
 .vpp-root.dark input[type=password], .vpp-root.dark .tabs, .vpp-root.dark .lockrow { background: #0c0e13; }
 .vpp-root.dark .btn.go { box-shadow: none; }
 
-/* ── no motion ── */
+/* no motion */
 .vpp-root.no-motion *, .vpp-root.no-motion *::before, .vpp-root.no-motion *::after {
   animation: none !important; transition: none !important; }
 
@@ -513,7 +517,7 @@ font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
 .vpp-root .mk.done { border-color: var(--ok); background: rgba(111,224,166,.16); }
 .vpp-root .mk.done span { background: var(--ok); }
 
-/* ── corner spinner: spinner only, no box ── */
+/* corner spinner: spinner only, no box */
 .vpp-root .auto { position: fixed; right: 24px; bottom: 24px; display: flex;
   align-items: center; justify-content: center; z-index: 2147483647; pointer-events: none;
   background: none; border: 0; box-shadow: none; padding: 0; }
@@ -521,7 +525,7 @@ font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
   border-color: rgba(255,255,255,.24); border-top-color: #fff;
   filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
 
-/* ── Page Pilot visual refresh: layered glass, crisp type, softer motion ── */
+/* Page Pilot visual refresh: layered glass, crisp type, softer motion */
 .vpp-root { --vpp-accent:#7c9cff; --vpp-accent-2:#b6a4f8; color-scheme:dark; }
 .vpp-root .wrap { border:1px solid rgba(169,190,255,.20); border-radius:20px;
   background:linear-gradient(145deg,rgba(20,25,42,.94),rgba(10,13,23,.96));
@@ -555,7 +559,6 @@ font-size: 13px; line-height: 1.5; color: var(--ink); text-align: left;
   .vpp-root .wrap, .vpp-root .step, .vpp-root .box, .vpp-root .mk, .vpp-root .skel::after,
   .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
 }
-
 `;
 
 /* ═══════════════════════ glass ═══════════════════════ */
@@ -565,1574 +568,1555 @@ let glPromise = null;
 const glassReady = () => typeof window.liquidGL === 'function';
 
 function glassByScript() {
-return new Promise((res, rej) => {
-if (glassReady()) return res(window.liquidGL);
-const s = document.createElement('script');
-s.src = asURL(GLASS_CDN);
-s.async = true;
-s.onload = () => glassReady() ? res(window.liquidGL) : rej(new Error('no global'));
-s.onerror = () => rej(new Error('script blocked'));
-(document.head || document.documentElement).appendChild(s);
-setTimeout(() => rej(new Error('script timeout')), 7000);
-});
+  return new Promise((res, rej) => {
+    if (glassReady()) return res(window.liquidGL);
+    const s = document.createElement('script');
+    s.src = asURL(GLASS_CDN);
+    s.async = true;
+    s.onload = () => glassReady() ? res(window.liquidGL) : rej(new Error('no global'));
+    s.onerror = () => rej(new Error('script blocked'));
+    (document.head || document.documentElement).appendChild(s);
+    setTimeout(() => rej(new Error('script timeout')), 7000);
+  });
 }
 
 async function glassByEval() {
-const r = await fetch(GLASS_CDN, { credentials: 'omit' });
-if (!r.ok) throw new Error('glass ' + r.status);
-let src = await r.text();
-src = src.replace(/^\sexport\s+default\s+[A-Za-z_$][\w$]\s*;?\s*$/m, '');
-eval(asScript(src + '\n//# sourceURL=liquidgl.js'));
-if (!glassReady()) throw new Error('no global after eval');
-return window.liquidGL;
+  const r = await fetch(GLASS_CDN, { credentials: 'omit' });
+  if (!r.ok) throw new Error('glass ' + r.status);
+  let src = await r.text();
+  src = src.replace(/^\s*export\s+default\s+[A-Za-z_$][\w$]*\s*;?\s*$/m, '');
+  (0, eval)(asScript(src + '\n//# sourceURL=liquidgl.js'));
+  if (!glassReady()) throw new Error('no global after eval');
+  return window.liquidGL;
 }
 
 function loadGlass() {
-if (glassReady()) return Promise.resolve(window.liquidGL);
-if (glPromise) return glPromise;
-glPromise = glassByScript().catch(() => glassByEval()).catch(() => null);
-return glPromise;
+  if (glassReady()) return Promise.resolve(window.liquidGL);
+  if (glPromise) return glPromise;
+  glPromise = glassByScript().catch(() => glassByEval()).catch(() => null);
+  return glPromise;
 }
 
 async function ensureGlass() {
-if (glassLens || glassBusy || !panel || cfg.theme !== 'glass') return;
-glassBusy = true;
-try {
-const lib = await loadGlass();
-if (typeof lib !== 'function' || glassLens || !panel || cfg.theme !== 'glass') return;
-const lens = lib({
-engine: 'auto', snapshot: 'body', target: '.vpp-glass',
-zIndex: 2147483000, resolution: 1.6,
-refraction: 0.052, aberration: 0.06,
-bevelDepth: 0.15, bevelWidth: 0.085,
-frost: 3, tint: 'rgba(9,11,18,0.44)',
-shadow: true, specular: true, reveal: 'none', magnify: 1
-});
-if (!lens) return;
-glassLens = lens;
-panel.classList.add('gl');
-setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 240);
-} catch {
-glassLens = null;
-} finally {
-glassBusy = false;
-}
+  if (glassLens || glassBusy || !panel || cfg.theme !== 'glass') return;
+  glassBusy = true;
+  try {
+    const lib = await loadGlass();
+    if (typeof lib !== 'function' || glassLens || !panel || cfg.theme !== 'glass') return;
+    const lens = lib({
+      engine: 'auto', snapshot: 'body', target: '.vpp-glass',
+      zIndex: 2147483000, resolution: 1.6,
+      refraction: 0.052, aberration: 0.06,
+      bevelDepth: 0.15, bevelWidth: 0.085,
+      frost: 3, tint: 'rgba(9,11,18,0.44)',
+      shadow: true, specular: true, reveal: 'none', magnify: 1
+    });
+    if (!lens) return;
+    glassLens = lens;
+    panel.classList.add('gl');
+    setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 240);
+  } catch {
+    glassLens = null;
+  } finally {
+    glassBusy = false;
+  }
 }
 
 function dropGlass() {
-if (!glassLens) return;
-try { glassLens.destroy?.(); } catch {}
-glassLens = null;
-try { panel?.classList.remove('gl'); } catch {}
+  if (!glassLens) return;
+  try { glassLens.destroy?.(); } catch {}
+  glassLens = null;
+  try { panel?.classList.remove('gl'); } catch {}
 }
 
 function applyTheme() {
-if (!host) return;
-host.classList.toggle('dark', cfg.theme === 'dark');
-host.classList.toggle('no-motion', !cfg.motion);
-if (cfg.theme === 'glass') setTimeout(ensureGlass, 60);
-else dropGlass();
+  if (!host) return;
+  host.classList.toggle('dark', cfg.theme === 'dark');
+  host.classList.toggle('no-motion', !cfg.motion);
+  if (cfg.theme === 'glass') setTimeout(ensureGlass, 60);
+  else dropGlass();
 }
 
 /* ═══════════════════════ placement ═══════════════════════ */
 function placePanel() {
-if (!panel || panel.style.display === 'none') return;
-const w = panel.offsetWidth || 424;
-const h = panel.offsetHeight || 420;
-const maxL = Math.max(6, innerWidth - w - 6);
-const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
+  if (!panel || panel.style.display === 'none') return;
+  const w = panel.offsetWidth || 424;
+  const h = panel.offsetHeight || 420;
+  const maxL = Math.max(6, innerWidth - w - 6);
+  const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
 
-let l = pos ? pos.left : innerWidth - w - 18;
-let t = pos ? pos.top : 18;
+  let l = pos ? pos.left : innerWidth - w - 18;
+  let t = pos ? pos.top : 18;
 
-l = Math.min(Math.max(6, l), maxL);
-t = Math.min(Math.max(6, t), maxT);
+  l = Math.min(Math.max(6, l), maxL);
+  t = Math.min(Math.max(6, t), maxT);
 
-panel.style.right = 'auto';
-panel.style.left = l + 'px';
-panel.style.top = t + 'px';
-pos = { left: l, top: t };
-
+  panel.style.right = 'auto';
+  panel.style.left = l + 'px';
+  panel.style.top = t + 'px';
+  pos = { left: l, top: t };
 }
 
 function reveal() {
-if (!panel) return;
-panel.style.display = 'flex';
-requestAnimationFrame(placePanel);
+  if (!panel) return;
+  panel.style.display = 'flex';
+  requestAnimationFrame(placePanel);
 }
 
 /* ═══════════════════════ dom utils ═══════════════════════ */
 const visible = el => {
-if (!el || !el.isConnected) return false;
-const r = el.getBoundingClientRect();
-if (r.width < 3 || r.height < 3) return false;
-const s = getComputedStyle(el);
-return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+  if (!el || !el.isConnected) return false;
+  const r = el.getBoundingClientRect();
+  if (r.width < 3 || r.height < 3) return false;
+  const s = getComputedStyle(el);
+  return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
 };
 
 const labelFor = el => {
-const a = el.getAttribute('aria-label'); if (a) return a.trim();
-const by = el.getAttribute('aria-labelledby');
-if (by) {
-const t = by.split(/\s+/).map(i => document.getElementById(i)?.textContent || '').join(' ').trim();
-if (t) return t;
-}
-if (el.labels?.length) return el.labels[0].textContent.trim();
-const w = el.closest('label'); if (w) return w.textContent.trim();
-return '';
+  const a = el.getAttribute('aria-label'); if (a) return a.trim();
+  const by = el.getAttribute('aria-labelledby');
+  if (by) {
+    const t = by.split(/\s+/).map(i => document.getElementById(i)?.textContent || '').join(' ').trim();
+    if (t) return t;
+  }
+  if (el.labels?.length) return el.labels[0].textContent.trim();
+  const w = el.closest('label'); if (w) return w.textContent.trim();
+  return '';
 };
 
 function optionText(el) {
-if (!el) return '';
-const own = (el.innerText || '').trim();
-if (own) return own.replace(/\s+/g, ' ');
-const aria = (el.getAttribute('aria-label') || '').trim();
-if (aria) return aria;
-const wrap = el.closest('label, li, [role=radio], [role=checkbox], [role=option], .freebirdFormviewerViewItemsRadioOptionContainer, .docssharedWizToggleLabeledContainer');
-return (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
+  if (!el) return '';
+  const own = (el.innerText || '').trim();
+  if (own) return own.replace(/\s+/g, ' ');
+  const aria = (el.getAttribute('aria-label') || '').trim();
+  if (aria) return aria;
+  const wrap = el.closest('label, li, [role=radio], [role=checkbox], [role=option], .freebirdFormviewerViewItemsRadioOptionContainer, .docssharedWizToggleLabeledContainer');
+  return (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
 }
 
 const SEL = [
-'input:not([type=hidden]):not([type=submit]):not([type=reset])', 'textarea', 'select', 'button',
-'[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=combobox]',
-'[role=textbox]', '[role=menuitem]', '[role=tab]', '[role=listbox]', '[draggable=true]',
-'[contenteditable=true]', '[contenteditable=""]'
+  'input:not([type=hidden]):not([type=submit]):not([type=reset])', 'textarea', 'select', 'button',
+  '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=combobox]',
+  '[role=textbox]', '[role=menuitem]', '[role=tab]', '[role=listbox]', '[draggable=true]',
+  '[contenteditable=true]', '[contenteditable=""]'
 ].join(',');
 
 const isChoiceEl = el => !!el && (
-el.type === 'checkbox' || el.type === 'radio' ||
-['checkbox', 'radio'].includes(el.getAttribute?.('role'))
+  el.type === 'checkbox' || el.type === 'radio' ||
+  ['checkbox', 'radio'].includes(el.getAttribute?.('role'))
 );
 
 function describe(el, n) {
-const o = [[${n}], el.tagName.toLowerCase()];
-const t = el.getAttribute('type'); if (t) o.push(type=${t});
-const r = el.getAttribute('role'); if (r) o.push(role=${r});
-const nm = el.getAttribute('name'); if (nm) o.push(name=${nm});
-if (el.getAttribute('draggable') === 'true') o.push('draggable');
-const l = labelFor(el); if (l) o.push(label="${cut(l.replace(/\s+/g, ' '), 80)}");
+  const o = [`[${n}]`, el.tagName.toLowerCase()];
+  const t = el.getAttribute('type'); if (t) o.push(`type=${t}`);
+  const r = el.getAttribute('role'); if (r) o.push(`role=${r}`);
+  const nm = el.getAttribute('name'); if (nm) o.push(`name=${nm}`);
+  if (el.getAttribute('draggable') === 'true') o.push('draggable');
+  const l = labelFor(el); if (l) o.push(`label="${cut(l.replace(/\s+/g, ' '), 80)}"`);
 
-if (isChoiceEl(el)) {
-  const ot = optionText(el);
-  if (ot && norm(ot) !== norm(l)) o.push(`option="${cut(ot, 110)}"`);
-}
+  if (isChoiceEl(el)) {
+    const ot = optionText(el);
+    if (ot && norm(ot) !== norm(l)) o.push(`option="${cut(ot, 110)}"`);
+  }
 
-const p = el.getAttribute('placeholder'); if (p) o.push(`placeholder="${cut(p, 60)}"`);
-if (el.required || el.getAttribute('aria-required') === 'true') o.push('required');
-if (el.tagName === 'SELECT') {
-  const ops = [...el.options].slice(0, 14).map(x => x.text.trim()).filter(Boolean);
-  o.push(`options=[${ops.join(' | ')}]`);
-}
-if (el.tagName === 'A') o.push(`href="${cut(el.getAttribute('href') || '', 70)}"`);
-if (el.tagName === 'BUTTON' || r === 'button') {
-  const txt = (el.innerText || '').trim();
-  if (txt) o.push(`text="${cut(txt.replace(/\s+/g, ' '), 60)}"`);
-}
-const on = isOn(el);
-if (on !== null) o.push(on ? 'CHECKED' : 'unchecked');
-else if (el.type === 'password') o.push(el.value ? 'value="••••"' : 'empty');
-else if (el.value) o.push(`value="${cut(el.value, 100)}"`);
-else if (el.isContentEditable && el.innerText.trim()) o.push(`text="${cut(el.innerText.trim(), 90)}"`);
-if ((el.value || el.innerText || '').includes('__')) o.push('HAS_GAP');
-if (el.disabled || el.getAttribute('aria-disabled') === 'true') o.push('disabled');
-return o.join(' ');
-
+  const p = el.getAttribute('placeholder'); if (p) o.push(`placeholder="${cut(p, 60)}"`);
+  if (el.required || el.getAttribute('aria-required') === 'true') o.push('required');
+  if (el.tagName === 'SELECT') {
+    const ops = [...el.options].slice(0, 14).map(x => x.text.trim()).filter(Boolean);
+    o.push(`options=[${ops.join(' | ')}]`);
+  }
+  if (el.tagName === 'A') o.push(`href="${cut(el.getAttribute('href') || '', 70)}"`);
+  if (el.tagName === 'BUTTON' || r === 'button') {
+    const txt = (el.innerText || '').trim();
+    if (txt) o.push(`text="${cut(txt.replace(/\s+/g, ' '), 60)}"`);
+  }
+  const on = isOn(el);
+  if (on !== null) o.push(on ? 'CHECKED' : 'unchecked');
+  else if (el.type === 'password') o.push(el.value ? 'value="••••"' : 'empty');
+  else if (el.value) o.push(`value="${cut(el.value, 100)}"`);
+  else if (el.isContentEditable && el.innerText.trim()) o.push(`text="${cut(el.innerText.trim(), 90)}"`);
+  if ((el.value || el.innerText || '').includes('__')) o.push('HAS_GAP');
+  if (el.disabled || el.getAttribute('aria-disabled') === 'true') o.push('disabled');
+  return o.join(' ');
 }
 
 function isOn(el) {
-if (!el) return null;
-if (el.type === 'checkbox' || el.type === 'radio') return !!el.checked;
-for (const a of ['aria-checked', 'aria-pressed', 'aria-selected']) {
-const v = el.getAttribute(a);
-if (v === 'true' || v === 'false') return v === 'true';
-}
-const cls = typeof el.className === 'string' ? el.className : '';
-if (/isChecked|isSelected|is-selected|checked|selected|chosen/i.test(cls)) return true;
-return null;
+  if (!el) return null;
+  if (el.type === 'checkbox' || el.type === 'radio') return !!el.checked;
+  for (const a of ['aria-checked', 'aria-pressed', 'aria-selected']) {
+    const v = el.getAttribute(a);
+    if (v === 'true' || v === 'false') return v === 'true';
+  }
+  const cls = typeof el.className === 'string' ? el.className : '';
+  if (/isChecked|isSelected|is-selected|checked|selected|chosen/i.test(cls)) return true;
+  return null;
 }
 
 function toggleHost(el) {
-const lab = el.closest?.('label');
-if (lab) return lab;
-const role = el.getAttribute('role');
-if (role === 'checkbox' || role === 'radio') {
-return el.closest('[role=checkbox], [role=radio], .docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, li') || el;
-}
-return el;
+  const lab = el.closest?.('label');
+  if (lab) return lab;
+  const role = el.getAttribute('role');
+  if (role === 'checkbox' || role === 'radio') {
+    return el.closest('[role=checkbox], [role=radio], .docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, li') || el;
+  }
+  return el;
 }
 
 function questionFor(el) {
-if (!el) return '';
-const lab = labelFor(el);
-if (lab && !/^(your answer|answer|text|entry|response|type here)$/i.test(lab.trim())) return lab;
-const fs = el.closest('fieldset');
-const lg = fs?.querySelector('legend');
-if (lg?.innerText?.trim()) return lg.innerText.trim();
-let node = el.parentElement, hops = 0;
-while (node && hops++ < 4) {
-const h = node.querySelector?.('h1,h2,h3,h4,h5,h6,legend,[role=heading],.question,.prompt,.label,.title');
-if (h && !h.contains(el) && (h.innerText || '').trim()) return h.innerText.trim();
-node = node.parentElement;
-}
-return '';
+  if (!el) return '';
+  const lab = labelFor(el);
+  if (lab && !/^(your answer|answer|text|entry|response|type here)$/i.test(lab.trim())) return lab;
+  const fs = el.closest('fieldset');
+  const lg = fs?.querySelector('legend');
+  if (lg?.innerText?.trim()) return lg.innerText.trim();
+  let node = el.parentElement, hops = 0;
+  while (node && hops++ < 4) {
+    const h = node.querySelector?.('h1,h2,h3,h4,h5,h6,legend,[role=heading],.question,.prompt,.label,.title');
+    if (h && !h.contains(el) && (h.innerText || '').trim()) return h.innerText.trim();
+    node = node.parentElement;
+  }
+  return '';
 }
 
 function overlapScore(a, b) {
-const x = clean(a).toLowerCase(), y = clean(b).toLowerCase();
-let p = 0;
-while (p < x.length && p < y.length && x[p] === y[p]) p++;
-let s = 0;
-while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
-return p + s;
+  const x = clean(a).toLowerCase(), y = clean(b).toLowerCase();
+  let p = 0;
+  while (p < x.length && p < y.length && x[p] === y[p]) p++;
+  let s = 0;
+  while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
+  return p + s;
 }
 
 function deltaOf(value, line) {
-const x = clean(value).toLowerCase(), y = clean(line).toLowerCase();
-let p = 0;
-while (p < x.length && p < y.length && x[p] === y[p]) p++;
-let s = 0;
-while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
-return value.slice(p, value.length - s).trim();
+  const x = clean(value).toLowerCase(), y = clean(line).toLowerCase();
+  let p = 0;
+  while (p < x.length && p < y.length && x[p] === y[p]) p++;
+  let s = 0;
+  while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
+  return value.slice(p, value.length - s).trim();
 }
 
 async function fillRunInEditable(el, value, hint) {
-const text = el.textContent || '';
-const runs = [...text.matchAll(/_{2,}/g)];
-if (!runs.length) return false;
-let run = runs[0];
-const h = norm(hint || '');
-if (h) {
-const hit = runs.find(m => norm(text).includes(h));
-if (hit) run = hit;
-}
-el.focus();
-el.textContent = text.slice(0, run.index) + value + text.slice(run.index + run[0].length);
-el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-return true;
+  const text = el.textContent || '';
+  const runs = [...text.matchAll(/_{2,}/g)];
+  if (!runs.length) return false;
+  let run = runs[0];
+  const h = norm(hint || '');
+  if (h) {
+    const hit = runs.find(m => norm(text).includes(h));
+    if (hit) run = hit;
+  }
+  el.focus();
+  el.textContent = text.slice(0, run.index) + value + text.slice(run.index + run[0].length);
+  el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
+  return true;
 }
 
 /* ═══════════════════════ images ═══════════════════════ */
 const blobToB64 = b => new Promise(res => {
-const fr = new FileReader();
-fr.onload = () => res(String(fr.result).split(',')[1] || null);
-fr.onerror = () => res(null);
-fr.readAsDataURL(b);
+  const fr = new FileReader();
+  fr.onload = () => res(String(fr.result).split(',')[1] || null);
+  fr.onerror = () => res(null);
+  fr.readAsDataURL(b);
 });
 
 async function fetchAsImage(src) {
-if (!src || !/^https?:|^data:/.test(src)) return null;
-try {
-if (src.startsWith('data:')) {
-const m = /^data:([^;]+);base64,(.+)$/.exec(src);
-return m ? { mime: m[1], data: m[2] } : null;
-}
-const r = await fetch(src, { credentials: 'include', mode: 'cors' });
-if (!r.ok) return null;
-const b = await r.blob();
-if (b.size > 1_600_000 || !/^image//.test(b.type)) return null;
-const data = await blobToB64(b);
-return data ? { mime: b.type, data } : null;
-} catch { return null; }
+  if (!src || !/^https?:|^data:/.test(src)) return null;
+  try {
+    if (src.startsWith('data:')) {
+      const m = /^data:([^;]+);base64,(.+)$/.exec(src);
+      return m ? { mime: m[1], data: m[2] } : null;
+    }
+    const r = await fetch(src, { credentials: 'include', mode: 'cors' });
+    if (!r.ok) return null;
+    const b = await r.blob();
+    if (b.size > 1_600_000 || !/^image\//.test(b.type)) return null;
+    const data = await blobToB64(b);
+    return data ? { mime: b.type, data } : null;
+  } catch { return null; }
 }
 
 async function collectImages(scope, max = 3) {
-if (!cfg.includeImages || !scope) return [];
-const imgs = [...scope.querySelectorAll('img')]
-.filter(i => !host?.contains(i) && !/.svg(?|$)/i.test(i.getAttribute('src') || ''))
-.slice(0, max);
+  if (!cfg.includeImages || !scope) return [];
+  const imgs = [...scope.querySelectorAll('img')]
+    .filter(i => !host?.contains(i) && !/\.svg(\?|$)/i.test(i.getAttribute('src') || ''))
+    .slice(0, max);
 
-const out = [];
-for (const img of imgs) {
-  if (!(img.currentSrc || img.src) || img.naturalWidth < 60) {
-    try { img.scrollIntoView({ block: 'center' }); } catch {}
-    await sleep(220);
+  const out = [];
+  for (const img of imgs) {
+    if (!(img.currentSrc || img.src) || img.naturalWidth < 60) {
+      try { img.scrollIntoView({ block: 'center' }); } catch {}
+      await sleep(220);
+    }
+    if (visible(img) && img.naturalWidth >= 48) {
+      const rec = { alt: (img.alt || '').trim(), data: null, mime: null };
+      const got = await fetchAsImage(img.currentSrc || img.src);
+      if (got) { rec.mime = got.mime; rec.data = got.data; }
+      if (rec.alt || rec.data) out.push(rec);
+    }
   }
-  if (visible(img) && img.naturalWidth >= 48) {
-    const rec = { alt: (img.alt || '').trim(), data: null, mime: null };
-    const got = await fetchAsImage(img.currentSrc || img.src);
-    if (got) { rec.mime = got.mime; rec.data = got.data; }
-    if (rec.alt || rec.data) out.push(rec);
-  }
-}
-return out;
-
+  return out;
 }
 
 /* ═══════════════════════ input primitives ═══════════════════════ */
 async function typeIntoInput(el, text) {
-el.focus();
-const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
+  el.focus();
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
 
-const slow = cfg.typeSpeed > 20;
-const chunk = slow ? 1 : Math.max(6, Math.ceil(text.length / 25));
+  const slow = cfg.typeSpeed > 20;
+  const chunk = slow ? 1 : Math.max(6, Math.ceil(text.length / 25));
 
-let acc = '';
-set.call(el, '');
-el.dispatchEvent(new Event('input', { bubbles: true }));
+  let acc = '';
+  set.call(el, '');
+  el.dispatchEvent(new Event('input', { bubbles: true }));
 
-for (let i = 0; i < text.length; i += chunk) {
-  const piece = text.slice(i, i + chunk);
-  acc += piece;
-  set.call(el, acc);
-  el.dispatchEvent(new InputEvent('input', { bubbles: true, data: piece, inputType: 'insertText' }));
-  await sleep(slow ? cfg.typeSpeed : 2);
-}
+  for (let i = 0; i < text.length; i += chunk) {
+    const piece = text.slice(i, i + chunk);
+    acc += piece;
+    set.call(el, acc);
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: piece, inputType: 'insertText' }));
+    await sleep(slow ? cfg.typeSpeed : 2);
+  }
 
-el.dispatchEvent(new Event('change', { bubbles: true }));
-el.dispatchEvent(new Event('blur', { bubbles: true }));
-
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  el.dispatchEvent(new Event('blur', { bubbles: true }));
 }
 
 async function insertEditable(el, text, atEnd, replace) {
-el.focus();
-const sel = window.getSelection();
-const range = document.createRange();
-range.selectNodeContents(el);
-if (!replace) {
-if (atEnd) range.collapse(false); else range.collapse(true);
-}
-sel.removeAllRanges(); sel.addRange(range);
-let ok = false;
-try { ok = document.execCommand('insertText', false, text); } catch {}
-if (!ok || !norm(el.innerText).includes(norm(cut(text, 24)))) {
-el.textContent = replace ? text
-: atEnd ? (el.textContent || '') + text
-: text + (el.textContent || '');
-el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
-}
+  el.focus();
+  const sel = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  if (!replace) {
+    if (atEnd) range.collapse(false); else range.collapse(true);
+  }
+  sel.removeAllRanges(); sel.addRange(range);
+  let ok = false;
+  try { ok = document.execCommand('insertText', false, text); } catch {}
+  if (!ok || !norm(el.innerText).includes(norm(cut(text, 24)))) {
+    el.textContent = replace ? text
+      : atEnd ? (el.textContent || '') + text
+      : text + (el.textContent || '');
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+  }
 }
 
 function setNative(el, value) {
-if (!el) return;
-el.focus?.();
-if (el.isContentEditable) {
-el.textContent = value;
-} else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-const set = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-if (set) set.call(el, value); else el.value = value;
-} else {
-el.value = value;
-el.textContent = value;
-}
-el.dispatchEvent(new Event('input', { bubbles: true }));
-el.dispatchEvent(new Event('change', { bubbles: true }));
-el.dispatchEvent(new Event('blur', { bubbles: true }));
+  if (!el) return;
+  el.focus?.();
+  if (el.isContentEditable) {
+    el.textContent = value;
+  } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const set = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (set) set.call(el, value); else el.value = value;
+  } else {
+    el.value = value;
+    el.textContent = value;
+  }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  el.dispatchEvent(new Event('blur', { bubbles: true }));
 }
 
 async function tap(el) {
-if (!el) return false;
-try { el.scrollIntoView({ block: 'center' }); } catch {}
-await sleep(70);
-const r = el.getBoundingClientRect();
+  if (!el) return false;
+  try { el.scrollIntoView({ block: 'center' }); } catch {}
+  await sleep(70);
+  const r = el.getBoundingClientRect();
 
-if (r.width < 1 || r.height < 1) {
-  try { el.click(); } catch {}
+  if (r.width < 1 || r.height < 1) {
+    try { el.click(); } catch {}
+    await sleep(70);
+    return true;
+  }
+
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+
+  let target = el;
+  try {
+    const under = document.elementFromPoint(x, y);
+    if (under && (el.contains(under) || under.contains(el))) target = under;
+  } catch {}
+
+  uiEvent(target, 'pointerover', { x, y, pointer: true });
+  uiEvent(target, 'mouseover', { x, y });
+  uiEvent(target, 'pointermove', { x, y, pointer: true });
+  uiEvent(target, 'mousemove', { x, y });
+  await sleep(20);
+
+  uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
+  uiEvent(target, 'mousedown', { x, y, buttons: 1 });
+  await sleep(26);
+  uiEvent(target, 'pointerup', { x, y, pointer: true });
+  uiEvent(target, 'mouseup', { x, y });
+  uiEvent(target, 'click', { x, y });
   await sleep(70);
   return true;
 }
 
-const x = r.left + r.width / 2;
-const y = r.top + r.height / 2;
-
-let target = el;
-try {
-  const under = document.elementFromPoint(x, y);
-  if (under && (el.contains(under) || under.contains(el))) target = under;
-} catch {}
-
-uiEvent(target, 'pointerover', { x, y, pointer: true });
-uiEvent(target, 'mouseover', { x, y });
-uiEvent(target, 'pointermove', { x, y, pointer: true });
-uiEvent(target, 'mousemove', { x, y });
-await sleep(20);
-
-uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
-uiEvent(target, 'mousedown', { x, y, buttons: 1 });
-await sleep(26);
-uiEvent(target, 'pointerup', { x, y, pointer: true });
-uiEvent(target, 'mouseup', { x, y });
-uiEvent(target, 'click', { x, y });
-await sleep(70);
-return true;
-
-}
-
 async function setChecked(el, want) {
-want = !!want;
-const hostEl = toggleHost(el);
-for (let round = 0; round < 3; round++) {
-const cur = isOn(el);
-if (cur === want) return true;
-await tap(hostEl);
-await waitFor(() => isOn(el) !== null, 500, 45);
-const now = isOn(el);
-if (now === want) return true;
-if (now === null) return true;
-if (hostEl !== el) {
-await tap(el);
-await waitFor(() => isOn(el) === want, 400, 45);
-if (isOn(el) === want) return true;
-}
-}
-return isOn(el) === want;
+  want = !!want;
+  const hostEl = toggleHost(el);
+  for (let round = 0; round < 3; round++) {
+    const cur = isOn(el);
+    if (cur === want) return true;
+    await tap(hostEl);
+    await waitFor(() => isOn(el) !== null, 500, 45);
+    const now = isOn(el);
+    if (now === want) return true;
+    if (now === null) return true;
+    if (hostEl !== el) {
+      await tap(el);
+      await waitFor(() => isOn(el) === want, 400, 45);
+      if (isOn(el) === want) return true;
+    }
+  }
+  return isOn(el) === want;
 }
 
 async function answerTap(el) {
-return setChecked(el, true);
+  return setChecked(el, true);
 }
 
 async function dragTo(src, dst) {
-src.scrollIntoView({ block: 'center' });
-await sleep(100);
-const a = src.getBoundingClientRect(), b = dst.getBoundingClientRect();
-const from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
-const to = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  src.scrollIntoView({ block: 'center' });
+  await sleep(100);
+  const a = src.getBoundingClientRect(), b = dst.getBoundingClientRect();
+  const from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+  const to = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
 
-uiEvent(src, 'pointerdown', { x: from.x, y: from.y, buttons: 1, pointer: true });
-uiEvent(src, 'mousedown', { x: from.x, y: from.y, buttons: 1 });
-const steps = 14;
-for (let i = 1; i <= steps; i++) {
-  const x = from.x + (to.x - from.x) * (i / steps);
-  const y = from.y + (to.y - from.y) * (i / steps);
-  uiEvent(document, 'pointermove', { x, y, buttons: 1, pointer: true });
-  uiEvent(dst, 'mousemove', { x, y, buttons: 1 });
-  await sleep(12);
-}
-uiEvent(dst, 'pointerup', { x: to.x, y: to.y, pointer: true });
-uiEvent(dst, 'mouseup', { x: to.x, y: to.y });
+  uiEvent(src, 'pointerdown', { x: from.x, y: from.y, buttons: 1, pointer: true });
+  uiEvent(src, 'mousedown', { x: from.x, y: from.y, buttons: 1 });
+  const stepsN = 14;
+  for (let i = 1; i <= stepsN; i++) {
+    const x = from.x + (to.x - from.x) * (i / stepsN);
+    const y = from.y + (to.y - from.y) * (i / stepsN);
+    uiEvent(document, 'pointermove', { x, y, buttons: 1, pointer: true });
+    uiEvent(dst, 'mousemove', { x, y, buttons: 1 });
+    await sleep(12);
+  }
+  uiEvent(dst, 'pointerup', { x: to.x, y: to.y, pointer: true });
+  uiEvent(dst, 'mouseup', { x: to.x, y: to.y });
 
-if (src.getAttribute('draggable') === 'true') {
-  try {
-    const dt = new DataTransfer();
-    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    dst.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  } catch {}
-}
-await sleep(110);
-
+  if (src.getAttribute('draggable') === 'true') {
+    try {
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    } catch {}
+  }
+  await sleep(110);
 }
 
 /* ═══════════════════════ google docs engine ═══════════════════════ */
 const EDITOR_SEL = ['.kix-appview-editor', '.kix-appview', '#docs-editor', '.docs-editor-container'];
 
 function docEditor() {
-for (const s of EDITOR_SEL) {
-const el = document.querySelector(s);
-if (el) return el;
-}
-return null;
+  for (const s of EDITOR_SEL) {
+    const el = document.querySelector(s);
+    if (el) return el;
+  }
+  return null;
 }
 
 function docEventFrame() {
-const direct = document.querySelector('iframe.docs-texteventtarget-iframe');
-if (direct?.contentDocument?.body) return direct;
-for (const f of document.querySelectorAll('iframe')) {
-try {
-const b = f.contentDocument?.body;
-if (b && (b.isContentEditable || b.getAttribute('contenteditable') === 'true')) return f;
-} catch {}
-}
-return null;
+  const direct = document.querySelector('iframe.docs-texteventtarget-iframe');
+  if (direct?.contentDocument?.body) return direct;
+  for (const f of document.querySelectorAll('iframe')) {
+    try {
+      const b = f.contentDocument?.body;
+      if (b && (b.isContentEditable || b.getAttribute('contenteditable') === 'true')) return f;
+    } catch {}
+  }
+  return null;
 }
 
 const docBody = () => docEventFrame()?.contentDocument?.body || null;
 const editable = () => !!docEditor() && !!docBody();
 
 const docScroller = () =>
-document.querySelector('.kix-scrollable-container')
-|| document.querySelector('.kix-appview-editor')
-|| document.querySelector('.docs-editor-container')
-|| null;
+  document.querySelector('.kix-scrollable-container')
+  || document.querySelector('.kix-appview-editor')
+  || document.querySelector('.docs-editor-container')
+  || null;
 
 function docText() {
-const lines = [...document.querySelectorAll('.kix-lineview')];
-if (lines.length) {
-const joined = lines.map(l => clean(l.textContent)).join('\n').trim();
-if (joined) return joined;
-}
+  const lines = [...document.querySelectorAll('.kix-lineview')];
+  if (lines.length) {
+    const joined = lines.map(l => clean(l.textContent)).join('\n').trim();
+    if (joined) return joined;
+  }
 
-const paras = [...document.querySelectorAll('.kix-paragraphview, .kix-wordhtmlgenerator-word-node')];
-if (paras.length) {
-  const joined = paras.map(p => clean(p.textContent)).join(' ').replace(/\s{2,}/g, ' ').trim();
-  if (joined) return joined;
-}
+  const paras = [...document.querySelectorAll('.kix-paragraphview, .kix-wordhtmlgenerator-word-node')];
+  if (paras.length) {
+    const joined = paras.map(p => clean(p.textContent)).join(' ').replace(/\s{2,}/g, ' ').trim();
+    if (joined) return joined;
+  }
 
-const pick = [
-  () => document.querySelector('.kix-page-content-wrapper')?.textContent,
-  () => document.querySelector('.kix-page')?.textContent,
-  () => document.querySelector('.kix-appview-editor')?.textContent,
-  () => document.querySelector('.kix-appview')?.textContent,
-  () => document.querySelector('#docs-editor')?.textContent,
-  () => document.querySelector('.docs-editor-container')?.textContent,
-  () => document.querySelector('.kix-page-content-wrapper')?.innerText,
-  () => document.querySelector('.kix-appview-editor')?.innerText
-];
-let best = '';
-for (const get of pick) {
-  let v = '';
-  try { v = clean(get() || ''); } catch {}
-  v = v.trim();
-  if (v.length > best.length) best = v;
-}
-return best;
-
+  const pick = [
+    () => document.querySelector('.kix-page-content-wrapper')?.textContent,
+    () => document.querySelector('.kix-page')?.textContent,
+    () => document.querySelector('.kix-appview-editor')?.textContent,
+    () => document.querySelector('.kix-appview')?.textContent,
+    () => document.querySelector('#docs-editor')?.textContent,
+    () => document.querySelector('.docs-editor-container')?.textContent,
+    () => document.querySelector('.kix-page-content-wrapper')?.innerText,
+    () => document.querySelector('.kix-appview-editor')?.innerText
+  ];
+  let best = '';
+  for (const get of pick) {
+    let v = '';
+    try { v = clean(get() || ''); } catch {}
+    v = v.trim();
+    if (v.length > best.length) best = v;
+  }
+  return best;
 }
 
 function docRawLen() {
-let n = 0;
-for (const l of document.querySelectorAll('.kix-lineview')) n += (l.textContent || '').length;
-return n;
+  let n = 0;
+  for (const l of document.querySelectorAll('.kix-lineview')) n += (l.textContent || '').length;
+  return n;
 }
 
 function docBlanks() {
-const out = [];
-const lines = [...document.querySelectorAll('.kix-lineview')];
-lines.forEach((line, li) => {
-const raw = line.textContent || '';
-if (!/{2,}/.test(raw)) return;
-const re = /{2,}/g;
-let m;
-while ((m = re.exec(raw))) out.push({ line, li, start: m.index, len: m[0].length, raw });
-});
-return out;
+  const out = [];
+  const lines = [...document.querySelectorAll('.kix-lineview')];
+  lines.forEach((line, li) => {
+    const raw = line.textContent || '';
+    if (!/_{2,}/.test(raw)) return;
+    const re = /_{2,}/g;
+    let m;
+    while ((m = re.exec(raw))) out.push({ line, li, start: m.index, len: m[0].length, raw });
+  });
+  return out;
 }
 
 function docLines() {
-return [...document.querySelectorAll('.kix-lineview')]
-.map(l => clean(l.textContent))
-.filter(t => t.trim());
+  return [...document.querySelectorAll('.kix-lineview')]
+    .map(l => clean(l.textContent))
+    .filter(t => t.trim());
 }
 
 async function docTextDeep() {
-const sc = docScroller();
-if (!sc) return docText();
+  const sc = docScroller();
+  if (!sc) return docText();
 
-const seen = new Map();
-const harvest = () => {
-  const top = sc.scrollTop;
-  for (const l of document.querySelectorAll('.kix-lineview')) {
-    const r = l.getBoundingClientRect();
-    const y = Math.round(r.top + top);
-    if (!seen.has(y)) seen.set(y, clean(l.textContent));
-  }
-};
+  const seen = new Map();
+  const harvest = () => {
+    const top = sc.scrollTop;
+    for (const l of document.querySelectorAll('.kix-lineview')) {
+      const r = l.getBoundingClientRect();
+      const y = Math.round(r.top + top);
+      if (!seen.has(y)) seen.set(y, clean(l.textContent));
+    }
+  };
 
-harvest();
-const start = sc.scrollTop;
-const stepSize = Math.max(320, Math.floor(sc.clientHeight * 0.8));
-const max = sc.scrollHeight || 0;
-
-for (let y = 0; y < max; y += stepSize) {
-  if (cancelled) break;
-  sc.scrollTop = y;
-  await sleep(70);
   harvest();
-}
-if (max) { sc.scrollTop = max; await sleep(90); harvest(); }
-sc.scrollTop = start;
-await sleep(70);
+  const start = sc.scrollTop;
+  const stepSize = Math.max(320, Math.floor(sc.clientHeight * 0.8));
+  const max = sc.scrollHeight || 0;
 
-if (!seen.size) return docText();
-return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  for (let y = 0; y < max; y += stepSize) {
+    if (cancelled) break;
+    sc.scrollTop = y;
+    await sleep(70);
+    harvest();
+  }
+  if (max) { sc.scrollTop = max; await sleep(90); harvest(); }
+  sc.scrollTop = start;
+  await sleep(70);
 
+  if (!seen.size) return docText();
+  return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 async function docImages() {
-const ed = docEditor();
-if (!ed || !cfg.includeImages) return [];
-const out = [];
+  const ed = docEditor();
+  if (!ed || !cfg.includeImages) return [];
+  const out = [];
 
-for (const c of [...ed.querySelectorAll('canvas')]) {
-  if (out.length >= 3) break;
-  if (c.width >= 90 && c.height >= 90) {
-    try {
-      const url = c.toDataURL('image/jpeg', 0.6);
-      if (url && url.length < 1_500_000) {
-        out.push({ alt: 'picture in the document', mime: 'image/jpeg', data: url.split(',')[1] });
+  for (const c of [...ed.querySelectorAll('canvas')]) {
+    if (out.length >= 3) break;
+    if (c.width >= 90 && c.height >= 90) {
+      try {
+        const url = c.toDataURL('image/jpeg', 0.6);
+        if (url && url.length < 1_500_000) {
+          out.push({ alt: 'picture in the document', mime: 'image/jpeg', data: url.split(',')[1] });
+        }
+      } catch {}
+    }
+  }
+
+  if (out.length < 3) {
+    for (const el of [...ed.querySelectorAll('.kix-image, [class*="image"], [style*="background-image"]')].slice(0, 14)) {
+      if (out.length >= 3) break;
+      const bg = getComputedStyle(el).backgroundImage || '';
+      const m = /url\(["']?(.+?)["']?\)/.exec(bg);
+      if (m) {
+        const got = await fetchAsImage(m[1]);
+        if (got) out.push({ alt: 'picture in the document', mime: got.mime, data: got.data });
       }
-    } catch {}
+    }
+  }
+
+  if (out.length < 3) {
+    for (const f of await collectImages(ed, 3 - out.length)) out.push(f);
+  }
+
+  return out.slice(0, 3);
+}
+
+function docTarget() {
+  const ed = docEditor();
+  if (!ed) return null;
+  return ed.querySelector?.('.kix-page-content-wrapper') || ed.querySelector?.('.kix-page') || ed;
+}
+
+function toolbarBtn(label) {
+  const want = norm(label);
+  const cands = [...document.querySelectorAll(
+    '#docs-toolbar [role=button], .docs-titlebar [role=button], [role=button][aria-label], [role=button][data-tooltip], button[aria-label]'
+  )];
+  for (const b of cands) {
+    if (!visible(b) || host?.contains(b)) continue;
+    const keys = [b.getAttribute('aria-label'), b.getAttribute('data-tooltip'), b.getAttribute('title')]
+      .filter(Boolean).map(norm);
+    if (keys.some(k => k === want || k.startsWith(want))) return b;
+  }
+  return null;
+}
+
+function menuItem(re) {
+  const items = [...document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=option]')].filter(visible);
+  return items.find(i => re.test(((i.innerText || i.getAttribute('aria-label') || '') + '').trim())) || null;
+}
+
+function keyOn(el, key, code, keyCode, ctrl, shift) {
+  for (const type of ['keydown', 'keyup']) {
+    el.dispatchEvent(new KeyboardEvent(type, {
+      key, code, keyCode, which: keyCode,
+      ctrlKey: !!ctrl, shiftKey: !!shift, bubbles: true, cancelable: true
+    }));
   }
 }
 
-if (out.length < 3) {
-  for (const el of [...ed.querySelectorAll('.kix-image, [class*="image"], [style*="background-image"]')].slice(0, 14)) {
-    if (out.length >= 3) break;
-    const bg = getComputedStyle(el).backgroundImage || '';
-    const m = /url\(["']?(.+?)["']?\)/.exec(bg);
-    if (m) {
-      const got = await fetchAsImage(m[1]);
-      if (got) out.push({ alt: 'picture in the document', mime: got.mime, data: got.data });
+function docClickAt(x, y) {
+  let target = null;
+  try { target = document.elementFromPoint(x, y); } catch {}
+  if (!target || host?.contains(target)) target = docTarget();
+  if (!target) return null;
+  uiEvent(target, 'pointerover', { x, y, pointer: true });
+  uiEvent(target, 'pointermove', { x, y, pointer: true });
+  uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
+  uiEvent(target, 'mousedown', { x, y, buttons: 1 });
+  uiEvent(target, 'pointerup', { x, y, pointer: true });
+  uiEvent(target, 'mouseup', { x, y });
+  uiEvent(target, 'click', { x, y });
+  return target;
+}
+
+function setProxyCaret(fb) {
+  try {
+    const d = fb.ownerDocument;
+    const sel = d.getSelection();
+    const range = d.createRange();
+    range.selectNodeContents(fb);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch {}
+}
+
+function proxyFocused(frame, fb) {
+  try {
+    const d = frame.contentDocument;
+    return d.activeElement === fb || fb.contains(d.activeElement);
+  } catch { return false; }
+}
+
+async function focusEditor(atEnd, anchor) {
+  const frame = docEventFrame();
+  if (!frame) throw new Error('Editor event target missing — click into the document once');
+  const fb = frame.contentDocument.body;
+
+  const aim = () => {
+    let el = anchor;
+    if (!el) {
+      const lines = document.querySelectorAll('.kix-lineview');
+      const pages = document.querySelectorAll('.kix-page');
+      el = lines.length ? (atEnd ? lines[lines.length - 1] : lines[0])
+        : pages.length ? (atEnd ? pages[pages.length - 1] : pages[0])
+        : docTarget();
+    }
+    if (!el) return;
+    try { el.scrollIntoView({ block: 'center' }); } catch {}
+    const r = el.getBoundingClientRect();
+    docClickAt(r.left + Math.min(Math.max(r.width - 6, 8), 14), r.top + Math.max(4, r.height / 2));
+  };
+
+  aim();
+  await sleep(60);
+
+  for (let i = 0; i < 3; i++) {
+    try { frame.focus(); } catch {}
+    try { frame.contentWindow.focus(); } catch {}
+    try { fb.focus(); } catch {}
+    await sleep(40);
+    if (proxyFocused(frame, fb)) break;
+    aim();
+    await sleep(60);
+  }
+
+  setProxyCaret(fb);
+  if (atEnd) { keyOn(fb, 'End', 'End', 35, true); await sleep(100); }
+  return fb;
+}
+
+async function typeKeys(fb, text) {
+  for (let i = 0; i < text.length; i++) {
+    if (cancelled) return;
+    const ch = text[i];
+    if (ch === '\n') {
+      for (const t of ['keydown', 'keyup']) {
+        fb.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      }
+      await sleep(5);
+    } else {
+      const code = ch.charCodeAt(0);
+      const init = { key: ch, keyCode: code, which: code, charCode: code, bubbles: true, cancelable: true };
+      fb.dispatchEvent(new KeyboardEvent('keydown', init));
+      fb.dispatchEvent(new KeyboardEvent('keypress', init));
+      fb.dispatchEvent(new KeyboardEvent('keyup', init));
+      if (i % 4 === 3) await sleep(1);
     }
   }
 }
 
-if (out.length < 3) {
-  for (const f of await collectImages(ed, 3 - out.length)) out.push(f);
-}
-
-return out.slice(0, 3);
-
-}
-
-function docTarget() {
-const ed = docEditor();
-if (!ed) return null;
-return ed.querySelector?.('.kix-page-content-wrapper') || ed.querySelector?.('.kix-page') || ed;
-}
-
-function toolbarBtn(label) {
-const want = norm(label);
-const cands = [...document.querySelectorAll(
-'#docs-toolbar [role=button], .docs-titlebar [role=button], [role=button][aria-label], [role=button][data-tooltip], button[aria-label]'
-)];
-for (const b of cands) {
-if (!visible(b) || host?.contains(b)) continue;
-const keys = [b.getAttribute('aria-label'), b.getAttribute('data-tooltip'), b.getAttribute('title')]
-.filter(Boolean).map(norm);
-if (keys.some(k => k === want || k.startsWith(want))) return b;
-}
-return null;
-}
-
-function menuItem(re) {
-const items = [...document.querySelectorAll('[role=menuitem], [role=menuitemradio], [role=option]')].filter(visible);
-return items.find(i => re.test(((i.innerText || i.getAttribute('aria-label') || '') + '').trim())) || null;
-}
-
-function keyOn(el, key, code, keyCode, ctrl, shift) {
-for (const type of ['keydown', 'keyup']) {
-el.dispatchEvent(new KeyboardEvent(type, {
-key, code, keyCode, which: keyCode,
-ctrlKey: !!ctrl, shiftKey: !!shift, bubbles: true, cancelable: true
-}));
-}
-}
-
-function docClickAt(x, y) {
-let target = null;
-try { target = document.elementFromPoint(x, y); } catch {}
-if (!target || host?.contains(target)) target = docTarget();
-if (!target) return null;
-uiEvent(target, 'pointerover', { x, y, pointer: true });
-uiEvent(target, 'pointermove', { x, y, pointer: true });
-uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
-uiEvent(target, 'mousedown', { x, y, buttons: 1 });
-uiEvent(target, 'pointerup', { x, y, pointer: true });
-uiEvent(target, 'mouseup', { x, y });
-uiEvent(target, 'click', { x, y });
-return target;
-}
-
-function setProxyCaret(fb) {
-try {
-const d = fb.ownerDocument;
-const sel = d.getSelection();
-const range = d.createRange();
-range.selectNodeContents(fb);
-range.collapse(false);
-sel.removeAllRanges();
-sel.addRange(range);
-} catch {}
-}
-
-function proxyFocused(frame, fb) {
-try {
-const d = frame.contentDocument;
-return d.activeElement === fb || fb.contains(d.activeElement);
-} catch { return false; }
-}
-
-async function focusEditor(atEnd, anchor) {
-const frame = docEventFrame();
-if (!frame) throw new Error('Editor event target missing — click into the document once');
-const fb = frame.contentDocument.body;
-
-const aim = () => {
-  let el = anchor;
-  if (!el) {
-    const lines = document.querySelectorAll('.kix-lineview');
-    const pages = document.querySelectorAll('.kix-page');
-    el = lines.length ? (atEnd ? lines[lines.length - 1] : lines[0])
-      : pages.length ? (atEnd ? pages[pages.length - 1] : pages[0])
-      : docTarget();
-  }
-  if (!el) return;
-  try { el.scrollIntoView({ block: 'center' }); } catch {}
-  const r = el.getBoundingClientRect();
-  docClickAt(r.left + Math.min(Math.max(r.width - 6, 8), 14), r.top + Math.max(4, r.height / 2));
-};
-
-aim();
-await sleep(60);
-
-for (let i = 0; i < 3; i++) {
-  try { frame.focus(); } catch {}
-  try { frame.contentWindow.focus(); } catch {}
-  try { fb.focus(); } catch {}
-  await sleep(40);
-  if (proxyFocused(frame, fb)) break;
-  aim();
-  await sleep(60);
-}
-
-setProxyCaret(fb);
-if (atEnd) { keyOn(fb, 'End', 'End', 35, true); await sleep(100); }
-return fb;
-
-}
-
-async function typeKeys(fb, text) {
-for (let i = 0; i < text.length; i++) {
-if (cancelled) return;
-const ch = text[i];
-if (ch === '\n') {
-for (const t of ['keydown', 'keyup']) {
-fb.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-}
-await sleep(5);
-} else {
-const code = ch.charCodeAt(0);
-const init = { key: ch, keyCode: code, which: code, charCode: code, bubbles: true, cancelable: true };
-fb.dispatchEvent(new KeyboardEvent('keydown', init));
-fb.dispatchEvent(new KeyboardEvent('keypress', init));
-fb.dispatchEvent(new KeyboardEvent('keyup', init));
-if (i % 4 === 3) await sleep(1);
-}
-}
-}
-
 async function docsInsert(text, atEnd) {
-if (!text) return true;
-if (!editable()) throw new Error('Document is read-only — open it in editing mode');
+  if (!text) return true;
+  if (!editable()) throw new Error('Document is read-only — open it in editing mode');
 
-const frame = docEventFrame();
-if (!frame) throw new Error('Editor event target missing — click into the document once');
+  const frame = docEventFrame();
+  if (!frame) throw new Error('Editor event target missing — click into the document once');
 
-const want = flat(text).slice(0, 20);
-const beforeLen = docRawLen();
-const landed = () => {
-  if (docRawLen() !== beforeLen) return true;
-  return want ? flat(docText()).includes(want) : false;
-};
+  const want = flat(text).slice(0, 20);
+  const beforeLen = docRawLen();
+  const landed = () => {
+    if (docRawLen() !== beforeLen) return true;
+    return want ? flat(docText()).includes(want) : false;
+  };
 
-let fb = await focusEditor(atEnd);
+  let fb = await focusEditor(atEnd);
 
-const refocus = async () => {
-  const body = frame.contentDocument.body;
-  if (proxyFocused(frame, body)) { setProxyCaret(body); return body; }
-  return focusEditor(atEnd);
-};
+  const refocus = async () => {
+    const b = frame.contentDocument.body;
+    if (proxyFocused(frame, b)) { setProxyCaret(b); return b; }
+    return focusEditor(atEnd);
+  };
 
-const attempt = async (fn, ms) => {
-  try { await fn(); } catch { return false; }
-  return waitFor(landed, ms, 35);
-};
+  const attempt = async (fn, ms) => {
+    try { await fn(); } catch { return false; }
+    return waitFor(landed, ms, 35);
+  };
 
-if (await attempt(() => {
-  fb.dispatchEvent(new InputEvent('beforeinput', {
-    bubbles: true, cancelable: true, inputType: 'insertText', data: text
-  }));
-}, 420)) return true;
-
-if (await attempt(async () => {
-  fb = await refocus();
-  fb.ownerDocument.execCommand('insertText', false, text);
-}, 420)) return true;
-
-if (await attempt(async () => { fb = await refocus(); await typeKeys(fb, text); }, 1800)) return true;
-
-if (await attempt(() => {
-  const dt = new DataTransfer();
-  dt.setData('text/plain', text);
-  fb.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-}, 600)) return true;
-
-const lines = String(text).split('\n');
-for (let i = 0; i < lines.length; i++) {
-  if (cancelled) break;
-  if (lines[i]) {
-    fb = await refocus();
-    let done = false;
-    try { done = fb.ownerDocument.execCommand('insertText', false, lines[i]); } catch {}
-    if (!done) await typeKeys(fb, lines[i]);
-    await sleep(16);
-  }
-  if (i < lines.length - 1) {
+  if (await attempt(() => {
     fb.dispatchEvent(new InputEvent('beforeinput', {
-      bubbles: true, cancelable: true, inputType: 'insertParagraph', data: null
+      bubbles: true, cancelable: true, inputType: 'insertText', data: text
     }));
-    await sleep(22);
-  }
-}
-return waitFor(landed, 900, 35);
+  }, 420)) return true;
 
+  if (await attempt(async () => {
+    fb = await refocus();
+    fb.ownerDocument.execCommand('insertText', false, text);
+  }, 420)) return true;
+
+  if (await attempt(async () => { fb = await refocus(); await typeKeys(fb, text); }, 1800)) return true;
+
+  if (await attempt(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    fb.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+  }, 600)) return true;
+
+  const lines = String(text).split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (cancelled) break;
+    if (lines[i]) {
+      fb = await refocus();
+      let done = false;
+      try { done = fb.ownerDocument.execCommand('insertText', false, lines[i]); } catch {}
+      if (!done) await typeKeys(fb, lines[i]);
+      await sleep(16);
+    }
+    if (i < lines.length - 1) {
+      fb.dispatchEvent(new InputEvent('beforeinput', {
+        bubbles: true, cancelable: true, inputType: 'insertParagraph', data: null
+      }));
+      await sleep(22);
+    }
+  }
+  return waitFor(landed, 900, 35);
 }
 
 async function docReplaceBlank(id, value, hint) {
-if (!value) return false;
-if (!editable()) throw new Error('Document is read-only — open it in editing mode');
+  if (!value) return false;
+  if (!editable()) throw new Error('Document is read-only — open it in editing mode');
 
-const blanks = docBlanks();
-if (!blanks.length) return false;
+  const blanks = docBlanks();
+  if (!blanks.length) return false;
 
-const want = Number(String(id || '').replace(/\D+/g, '')) - 1;
-const h = norm(hint || '');
-let pick = h.length >= 8 ? blanks.find(b => norm(b.raw).includes(h)) || null : null;
-if (!pick && Number.isFinite(want) && want >= 0) pick = blanks[want] || null;
-if (!pick) pick = blanks[0];
+  const want = Number(String(id || '').replace(/\D+/g, '')) - 1;
+  const h = norm(hint || '');
+  let pick = h.length >= 8 ? blanks.find(b => norm(b.raw).includes(h)) || null : null;
+  if (!pick && Number.isFinite(want) && want >= 0) pick = blanks[want] || null;
+  if (!pick) pick = blanks[0];
 
-const frame = docEventFrame();
-if (!frame) throw new Error('Editor event target missing — click into the document once');
+  const frame = docEventFrame();
+  if (!frame) throw new Error('Editor event target missing — click into the document once');
 
-const fb = await focusEditor(false, pick.line);
+  const fb = await focusEditor(false, pick.line);
 
-const r = pick.line.getBoundingClientRect();
-const rawLen = Math.max(1, (pick.line.textContent || '').length);
-const cx = r.left + Math.min(r.width - 3, Math.max(3, ((pick.start + pick.len / 2) / rawLen) * r.width));
-docClickAt(cx, r.top + r.height / 2);
-await sleep(70);
+  const r = pick.line.getBoundingClientRect();
+  const rawLen = Math.max(1, (pick.line.textContent || '').length);
+  const cx = r.left + Math.min(r.width - 3, Math.max(3, ((pick.start + pick.len / 2) / rawLen) * r.width));
+  docClickAt(cx, r.top + r.height / 2);
+  await sleep(70);
 
-const selText = () => String(frame.contentDocument.getSelection?.() || '').replace(/\u200b/g, '').trim();
+  const selText = () => String(frame.contentDocument.getSelection?.() || '').replace(/\u200b/g, '').trim();
 
-for (let i = 0; i < pick.len; i++) {
-  keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
-  if (i % 10 === 9) await sleep(3);
-}
-await sleep(60);
-
-let selected = selText();
-
-if (!/^_{2,}$/.test(selected)) {
-  keyOn(fb, 'Home', 'Home', 36, false, false);
-  await sleep(60);
-  for (let i = 0; i < pick.start; i++) {
-    keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
-    if (i % 14 === 13) await sleep(3);
-  }
-  await sleep(50);
   for (let i = 0; i < pick.len; i++) {
     keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
     if (i % 10 === 9) await sleep(3);
   }
   await sleep(60);
-  selected = selText();
-}
 
-if (!/^_{2,}$/.test(selected)) {
-  for (let i = 0; i < pick.len; i++) {
-    keyOn(fb, 'Delete', 'Delete', 46, false, false);
-    if (i % 10 === 9) await sleep(3);
+  let selected = selText();
+
+  if (!/^_{2,}$/.test(selected)) {
+    keyOn(fb, 'Home', 'Home', 36, false, false);
+    await sleep(60);
+    for (let i = 0; i < pick.start; i++) {
+      keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
+      if (i % 14 === 13) await sleep(3);
+    }
+    await sleep(50);
+    for (let i = 0; i < pick.len; i++) {
+      keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
+      if (i % 10 === 9) await sleep(3);
+    }
+    await sleep(60);
+    selected = selText();
   }
-  await sleep(60);
-}
 
-const probe = flat(value).slice(0, 16);
-const beforeLen = docRawLen();
-const landed = () => docRawLen() !== beforeLen || (probe ? flat(docText()).includes(probe) : false);
+  if (!/^_{2,}$/.test(selected)) {
+    for (let i = 0; i < pick.len; i++) {
+      keyOn(fb, 'Delete', 'Delete', 46, false, false);
+      if (i % 10 === 9) await sleep(3);
+    }
+    await sleep(60);
+  }
 
-try { fb.focus(); } catch {}
-fb.dispatchEvent(new InputEvent('beforeinput', {
-  bubbles: true, cancelable: true, inputType: 'insertText', data: value
-}));
-if (await waitFor(landed, 700, 35)) return true;
+  const probe = flat(value).slice(0, 16);
+  const beforeLen = docRawLen();
+  const landed = () => docRawLen() !== beforeLen || (probe ? flat(docText()).includes(probe) : false);
 
-try { fb.ownerDocument.execCommand('insertText', false, value); } catch {}
-if (await waitFor(landed, 500, 35)) return true;
+  try { fb.focus(); } catch {}
+  fb.dispatchEvent(new InputEvent('beforeinput', {
+    bubbles: true, cancelable: true, inputType: 'insertText', data: value
+  }));
+  if (await waitFor(landed, 700, 35)) return true;
 
-await typeKeys(fb, value);
-return waitFor(landed, 700, 35);
+  try { fb.ownerDocument.execCommand('insertText', false, value); } catch {}
+  if (await waitFor(landed, 500, 35)) return true;
 
+  await typeKeys(fb, value);
+  return waitFor(landed, 700, 35);
 }
 
 /* ═══════════════════════ plan repair ═══════════════════════ */
 function reconcileDocBlanks() {
-if (adapter.id !== 'docs') return;
-const blanks = docBlanks();
-if (!blanks.length) return;
-const lines = docLines();
-if (!lines.length) return;
+  if (adapter.id !== 'docs') return;
+  const blanks = docBlanks();
+  if (!blanks.length) return;
+  const lines = docLines();
+  if (!lines.length) return;
 
-const gapIds = new Map();
-blanks.forEach((b, i) => {
-  const t = clean(b.line.textContent);
-  if (!gapIds.has(t)) gapIds.set(t, []);
-  gapIds.get(t).push(`B${i + 1}`);
-});
-for (const list of gapIds.values()) list.reverse();
+  const gapIds = new Map();
+  blanks.forEach((b, i) => {
+    const t = clean(b.line.textContent);
+    if (!gapIds.has(t)) gapIds.set(t, []);
+    gapIds.get(t).push(`B${i + 1}`);
+  });
+  for (const list of gapIds.values()) list.reverse();
 
-const takeGap = line => {
-  let list = gapIds.get(line);
-  if (!list || !list.length) {
-    const key = [...gapIds.keys()].find(k => flat(k) === flat(line));
-    list = key ? gapIds.get(key) : null;
-  }
-  return list && list.length ? list.shift() : null;
-};
-
-const openGaps = () => [...gapIds.values()].reduce((n, l) => n + l.length, 0);
-const nextFreeGap = () => {
-  for (const pair of gapIds) if (pair[1].length) return pair[1].shift();
-  return null;
-};
-
-const out = [];
-const leftovers = [];
-
-for (const s of steps) {
-  if (s.action !== 'insert' || s.blank || !s.value) {
-    out.push(s);
-  } else {
-    const parts = String(s.value).split('\n').map(x => x.trim()).filter(Boolean);
-    const keep = [];
-
-    for (const part of parts) {
-      let best = '', bestScore = 0;
-      for (const line of lines) {
-        if (/_{2,}/.test(line)) {
-          const sc = overlapScore(part, line);
-          if (sc > bestScore) { bestScore = sc; best = line; }
-        }
-      }
-
-      let placed = false;
-      if (best && bestScore >= Math.max(10, Math.floor(part.length * 0.45))) {
-        const delta = deltaOf(part, best);
-        const gid = takeGap(best);
-        if (gid && delta) {
-          out.push({ action: 'replace', id: gid, value: delta, label: cut(best.trim(), 90), why: s.why || 'fills the gap in place' });
-          placed = true;
-        } else if (!delta) {
-          placed = true;
-        }
-      }
-      if (!placed) keep.push(part);
+  const takeGap = line => {
+    let list = gapIds.get(line);
+    if (!list || !list.length) {
+      const key = [...gapIds.keys()].find(k => flat(k) === flat(line));
+      list = key ? gapIds.get(key) : null;
     }
+    return list && list.length ? list.pop() : null;
+  };
 
-    if (keep.length) leftovers.push({ step: s, parts: keep });
-    else if (!parts.length) out.push(s);
+  const openGaps = () => [...gapIds.values()].reduce((n, l) => n + l.length, 0);
+  const nextFreeGap = () => {
+    for (const pair of gapIds) if (pair[1].length) return pair[1].pop();
+    return null;
+  };
+
+  const out = [];
+  const leftovers = [];
+
+  for (const s of steps) {
+    if (s.action !== 'insert' || s.blank || !s.value) {
+      out.push(s);
+    } else {
+      const parts = String(s.value).split('\n').map(x => x.trim()).filter(Boolean);
+      const keep = [];
+
+      for (const part of parts) {
+        let best = '', bestScore = 0;
+        for (const line of lines) {
+          if (/_{2,}/.test(line)) {
+            const sc = overlapScore(part, line);
+            if (sc > bestScore) { bestScore = sc; best = line; }
+          }
+        }
+
+        let placed = false;
+        if (best && bestScore >= Math.max(10, Math.floor(part.length * 0.45))) {
+          const delta = deltaOf(part, best);
+          const gid = takeGap(best);
+          if (gid && delta) {
+            out.push({ action: 'replace', id: gid, value: delta, label: cut(best.trim(), 90), why: s.why || 'fills the gap in place' });
+            placed = true;
+          } else if (!delta) {
+            placed = true;
+          }
+        }
+        if (!placed) keep.push(part);
+      }
+
+      if (keep.length) leftovers.push({ step: s, parts: keep });
+      else if (!parts.length) out.push(s);
+    }
   }
-}
 
-for (const item of leftovers) {
-  const keep = [];
-  for (const part of item.parts) {
-    const looksHeading = /:$/.test(part) || part.split(/\s+/).length > 14 || part.length > 220;
-    const gid = openGaps() > 0 && !looksHeading ? nextFreeGap() : null;
-    if (gid) out.push({ action: 'replace', id: gid, value: part, label: cut(part, 90), why: item.step.why || 'fills the next gap' });
-    else keep.push(part);
+  for (const item of leftovers) {
+    const keep = [];
+    for (const part of item.parts) {
+      const looksHeading = /:$/.test(part) || part.split(/\s+/).length > 14 || part.length > 220;
+      const gid = openGaps() > 0 && !looksHeading ? nextFreeGap() : null;
+      if (gid) out.push({ action: 'replace', id: gid, value: part, label: cut(part, 90), why: item.step.why || 'fills the next gap' });
+      else keep.push(part);
+    }
+    if (keep.length) out.push({ ...item.step, value: keep.join('\n') });
   }
-  if (keep.length) out.push({ ...item.step, value: keep.join('\n') });
-}
 
-steps = out;
-
+  steps = out;
 }
 
 function reconcileLabels() {
-if (adapter.id === 'docs') return;
-for (const s of steps) {
-const el = idMap.get(String(s.id));
-if (['type', 'insert', 'fill'].includes(s.action) && s.value && el) {
-const lab = labelFor(el) || el.getAttribute('placeholder') || '';
-if (/_{2,}/.test(lab) && overlapScore(s.value, lab) >= Math.max(10, Math.floor(s.value.length * 0.45))) {
-const d = deltaOf(s.value, lab);
-if (d) s.value = d;
-}
-}
-}
+  if (adapter.id === 'docs') return;
+  for (const s of steps) {
+    const el = idMap.get(String(s.id));
+    if (['type', 'insert', 'fill'].includes(s.action) && s.value && el) {
+      const lab = labelFor(el) || el.getAttribute('placeholder') || '';
+      if (/_{2,}/.test(lab) && overlapScore(s.value, lab) >= Math.max(10, Math.floor(s.value.length * 0.45))) {
+        const d = deltaOf(s.value, lab);
+        if (d) s.value = d;
+      }
+    }
+  }
 }
 
 async function openFormatTextMenu() {
-const fmt = document.querySelector('#docs-menu-format')
-|| toolbarBtn('Format')
-|| [...document.querySelectorAll('[role=button][aria-label]')].find(b => /^format$/i.test(b.getAttribute('aria-label') || ''));
-if (!fmt) throw new Error('Format menu not found');
-await tap(fmt);
-await sleep(280);
-const text = menuItem(/^text\b/i);
-if (!text) throw new Error('Format → Text not found');
-await tap(text);
-await sleep(280);
+  const fmt = document.querySelector('#docs-menu-format')
+    || toolbarBtn('Format')
+    || [...document.querySelectorAll('[role=button][aria-label]')].find(b => /^format$/i.test(b.getAttribute('aria-label') || ''));
+  if (!fmt) throw new Error('Format menu not found');
+  await tap(fmt);
+  await sleep(280);
+  const text = menuItem(/^text\b/i);
+  if (!text) throw new Error('Format → Text not found');
+  await tap(text);
+  await sleep(280);
 }
 
 async function docsFormat(action, value, prevValue) {
-if (!editable()) throw new Error('Document is read-only — open it in editing mode');
-const frame = docEventFrame();
-if (!frame) throw new Error('Editor event target missing — click into the document once');
-const fb = frame.contentDocument.body;
+  if (!editable()) throw new Error('Document is read-only — open it in editing mode');
+  const frame = docEventFrame();
+  if (!frame) throw new Error('Editor event target missing — click into the document once');
+  const fb = frame.contentDocument.body;
 
-try { frame.focus(); } catch {}
-try { fb.focus(); } catch {}
-await sleep(50);
+  try { frame.focus(); } catch {}
+  try { fb.focus(); } catch {}
+  await sleep(50);
 
-if (action === 'selectAll') { keyOn(fb, 'a', 'KeyA', 65, true); await sleep(150); return true; }
+  if (action === 'selectAll') { keyOn(fb, 'a', 'KeyA', 65, true); await sleep(150); return true; }
 
-const selText = () => String(frame.contentDocument.getSelection?.() || '');
-if (!selText()) {
-  if (prevValue) {
-    if (action === 'heading') {
-      keyOn(fb, 'Home', 'Home', 36, false, true);
-    } else {
-      const n = Math.min(240, String(prevValue).length);
-      for (let i = 0; i < n; i++) {
-        keyOn(fb, 'ArrowLeft', 'ArrowLeft', 37, false, true);
-        if (i % 16 === 15) await sleep(3);
-      }
-    }
-    await sleep(110);
-  } else {
-    await focusEditor(false);
-  }
-}
-
-if (action === 'bold' || action === 'italic' || action === 'underline') {
-  const map = { bold: ['Bold', 'b', 66], italic: ['Italic', 'i', 73], underline: ['Underline', 'u', 85] };
-  const [label, key, code] = map[action];
-  const btn = toolbarBtn(label);
-  if (btn) await tap(btn);
-  else keyOn(fb, key, `Key${key.toUpperCase()}`, code, true);
-  await sleep(140);
-} else if (action === 'highlight') {
-  const btn = toolbarBtn('Highlight color') || toolbarBtn('Highlight');
-  if (btn) {
-    await tap(btn);
-    await sleep(280);
-  } else {
-    await openFormatTextMenu();
-    const hl = menuItem(/highlight/i);
-    if (!hl) throw new Error('highlight control not found');
-    await tap(hl);
-    await sleep(300);
-  }
-  const swatch = [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)
-    .find(c => /yellow/i.test(c.getAttribute('aria-label') || c.title || ''))
-    || [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)[0];
-  if (!swatch) throw new Error('colour palette did not open');
-  await tap(swatch);
-  await sleep(160);
-} else if (action === 'heading') {
-  const want = norm(value || 'heading 1');
-  const combo = document.querySelector('[role=combobox][aria-label*="style" i], [aria-label*="Styles" i][role=combobox]')
-    || toolbarBtn('Styles');
-  let applied = false;
-  if (combo) {
-    await tap(combo);
-    await sleep(260);
-    const items = [...document.querySelectorAll('[role=option], [role=menuitemradio]')].filter(visible);
-    const hit = items.find(i => norm(i.innerText || i.textContent) === want)
-      || items.find(i => norm(i.innerText || i.textContent).includes(want));
-    if (hit) { await tap(hit); await sleep(200); applied = true; }
-  }
-  if (!applied) {
-    await openFormatTextMenu();
-    const styles = menuItem(/^styles\b/i) || menuItem(/heading/i);
-    if (!styles) throw new Error(`style "${value}" not found`);
-    await tap(styles);
-    await sleep(250);
-    const pick = menuItem(new RegExp(want.replace(/[^\w ]/g, ''), 'i')) || menuItem(/heading/i);
-    if (!pick) throw new Error(`style "${value}" not found`);
-    await tap(pick);
-    await sleep(200);
-  }
-} else {
-  throw new Error(`unknown format ${action}`);
-}
-
-try { fb.focus(); } catch {}
-keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
-await sleep(60);
-return true;
-
-}
-
-/* ═══════════════════════ adapters ═══════════════════════ /
-const genericAdapter = {
-id: 'web', label: 'Web page', iconName: 'search', keepSubmit: true,
-pace: { before: 60, after: 70 },
-note: 'Any site. Questions are grouped with the controls that answer them.',
-blocks() {
-const cands = [...document.querySelectorAll(
-'fieldset, [role=group], form li, .form-group, .question, .field, [class="question" i], [class*="form-group" i]'
-)].filter(el => !host?.contains(el) && visible(el) && el.querySelector(SEL));
-const inner = cands.filter(el => !cands.some(o => o !== el && el.contains(o) && o.querySelector(SEL)));
-return inner.slice(0, 140);
-},
-scan() {
-idMap = new Map();
-const out = []; let n = 0;
-const add = el => {
-if (!el || host?.contains(el) || !visible(el)) return null;
-let id = el.getAttribute('data-vpp');
-if (!id) {
-if (n >= cfg.maxElements) return null;
-n++; id = String(n); el.setAttribute('data-vpp', id);
-}
-idMap.set(id, el);
-return id;
-};
-
-  const seen = new Set();
-  let qi = 0;
-
-  for (const b of this.blocks()) {
-    const ctl = [...b.querySelectorAll(SEL)].filter(el => !host?.contains(el) && visible(el));
-    if (ctl.length && !ctl.every(el => seen.has(el))) {
-      qi++;
-      const q = questionFor(ctl[0])
-        || (b.innerText || '').split('\n').map(x => x.trim()).find(Boolean) || '';
-      out.push(`Q${qi} question="${cut(q, 200)}"`);
-      for (const el of ctl) {
-        if (!seen.has(el)) {
-          seen.add(el);
-          const id = add(el);
-          if (id) out.push(`  ${describe(el, id)}`);
+  const selText = () => String(frame.contentDocument.getSelection?.() || '');
+  if (!selText()) {
+    if (prevValue) {
+      if (action === 'heading') {
+        keyOn(fb, 'Home', 'Home', 36, false, true);
+      } else {
+        const n = Math.min(240, String(prevValue).length);
+        for (let i = 0; i < n; i++) {
+          keyOn(fb, 'ArrowLeft', 'ArrowLeft', 37, false, true);
+          if (i % 16 === 15) await sleep(3);
         }
       }
+      await sleep(110);
+    } else {
+      await focusEditor(false);
     }
   }
 
-  let rest = 0;
-  for (const el of document.querySelectorAll(SEL)) {
-    if (!seen.has(el)) {
-      const id = add(el);
-      if (id) {
-        rest++;
-        out.push(`  ${describe(el, id)}`);
-      }
+  if (action === 'bold' || action === 'italic' || action === 'underline') {
+    const map = { bold: ['Bold', 'b', 66], italic: ['Italic', 'i', 73], underline: ['Underline', 'u', 85] };
+    const [label, key, code] = map[action];
+    const btn = toolbarBtn(label);
+    if (btn) await tap(btn);
+    else keyOn(fb, key, `Key${key.toUpperCase()}`, code, true);
+    await sleep(140);
+  } else if (action === 'highlight') {
+    const btn = toolbarBtn('Highlight color') || toolbarBtn('Highlight');
+    if (btn) {
+      await tap(btn);
+      await sleep(280);
+    } else {
+      await openFormatTextMenu();
+      const hl = menuItem(/highlight/i);
+      if (!hl) throw new Error('highlight control not found');
+      await tap(hl);
+      await sleep(300);
     }
+    const swatch = [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)
+      .find(c => /yellow/i.test(c.getAttribute('aria-label') || c.title || ''))
+      || [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)[0];
+    if (!swatch) throw new Error('colour palette did not open');
+    await tap(swatch);
+    await sleep(160);
+  } else if (action === 'heading') {
+    const want = norm(value || 'heading 1');
+    const combo = document.querySelector('[role=combobox][aria-label*="style" i], [aria-label*="Styles" i][role=combobox]')
+      || toolbarBtn('Styles');
+    let applied = false;
+    if (combo) {
+      await tap(combo);
+      await sleep(260);
+      const items = [...document.querySelectorAll('[role=option], [role=menuitemradio]')].filter(visible);
+      const hit = items.find(i => norm(i.innerText || i.textContent) === want)
+        || items.find(i => norm(i.innerText || i.textContent).includes(want));
+      if (hit) { await tap(hit); await sleep(200); applied = true; }
+    }
+    if (!applied) {
+      await openFormatTextMenu();
+      const styles = menuItem(/^styles\b/i) || menuItem(/heading/i);
+      if (!styles) throw new Error(`style "${value}" not found`);
+      await tap(styles);
+      await sleep(250);
+      const pickItem = menuItem(new RegExp(want.replace(/[^\w ]/g, ''), 'i')) || menuItem(/heading/i);
+      if (!pickItem) throw new Error(`style "${value}" not found`);
+      await tap(pickItem);
+      await sleep(200);
+    }
+  } else {
+    throw new Error(`unknown format ${action}`);
   }
-  if (rest) out.push(`(above are ${rest} controls outside any question)`);
 
-  const main = document.querySelector('main, [role=main], article, form') || document.body;
-  const text = cfg.includeText ? cut((main.innerText || '').replace(/\n{3,}/g, '\n\n').trim(), cfg.maxText) : '';
-  return { controls: out, text, images: [], sig: '', optionCount: 0 };
-},
-async typeInto(el, text, atEnd, replace) {
-  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return typeIntoInput(el, text);
-  return insertEditable(el, text, atEnd, replace);
-},
-async replace(el, id, value, hint) {
-  if (!el) return false;
-  if (el.isContentEditable) return fillRunInEditable(el, value, hint);
-  if (/_{2,}/.test(el.value || '')) {
-    const cur = el.value;
-    const m = cur.match(/_{2,}/);
-    el.value = cur.slice(0, m.index) + value + cur.slice(m.index + m[0].length);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
-  }
-  setNative(el, value);
+  try { fb.focus(); } catch {}
+  keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
+  await sleep(60);
   return true;
 }
 
+/* ═══════════════════════ adapters ═══════════════════════ */
+const genericAdapter = {
+  id: 'web', label: 'Web page', iconName: 'search', keepSubmit: true,
+  pace: { before: 60, after: 70 },
+  note: 'Any site. Questions are grouped with the controls that answer them.',
+  blocks() {
+    const cands = [...document.querySelectorAll(
+      'fieldset, [role=group], form li, .form-group, .question, .field, [class*="question" i], [class*="form-group" i]'
+    )].filter(el => !host?.contains(el) && visible(el) && el.querySelector(SEL));
+    const inner = cands.filter(el => !cands.some(o => o !== el && el.contains(o) && o.querySelector(SEL)));
+    return inner.slice(0, 140);
+  },
+  scan() {
+    idMap = new Map();
+    const out = []; let n = 0;
+    const add = el => {
+      if (!el || host?.contains(el) || !visible(el)) return null;
+      let id = el.getAttribute('data-vpp');
+      if (!id) {
+        if (n >= cfg.maxElements) return null;
+        n++; id = String(n); el.setAttribute('data-vpp', id);
+      }
+      idMap.set(id, el);
+      return id;
+    };
+
+    const seen = new Set();
+    let qi = 0;
+
+    for (const b of this.blocks()) {
+      const ctl = [...b.querySelectorAll(SEL)].filter(el => !host?.contains(el) && visible(el));
+      if (ctl.length && !ctl.every(el => seen.has(el))) {
+        qi++;
+        const q = questionFor(ctl[0])
+          || (b.innerText || '').split('\n').map(x => x.trim()).find(Boolean) || '';
+        out.push(`Q${qi} question="${cut(q, 200)}"`);
+        for (const el of ctl) {
+          if (!seen.has(el)) {
+            seen.add(el);
+            const id = add(el);
+            if (id) out.push(`  ${describe(el, id)}`);
+          }
+        }
+      }
+    }
+
+    let rest = 0;
+    for (const el of document.querySelectorAll(SEL)) {
+      if (!seen.has(el)) {
+        const id = add(el);
+        if (id) {
+          rest++;
+          out.push(`  ${describe(el, id)}`);
+        }
+      }
+    }
+    if (rest) out.push(`(above are ${rest} controls outside any question)`);
+
+    const main = document.querySelector('main, [role=main], article, form') || document.body;
+    const text = cfg.includeText ? cut((main.innerText || '').replace(/\n{3,}/g, '\n\n').trim(), cfg.maxText) : '';
+    return { controls: out, text, images: [], sig: '', optionCount: 0 };
+  },
+  async typeInto(el, text, atEnd, replace) {
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return typeIntoInput(el, text);
+    return insertEditable(el, text, atEnd, replace);
+  },
+  async replace(el, id, value, hint) {
+    if (!el) return false;
+    if (el.isContentEditable) return fillRunInEditable(el, value, hint);
+    if (/_{2,}/.test(el.value || '')) {
+      const cur = el.value;
+      const m = cur.match(/_{2,}/);
+      el.value = cur.slice(0, m.index) + value + cur.slice(m.index + m[0].length);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    setNative(el, value);
+    return true;
+  }
 };
 
 const docsAdapter = {
-id: 'docs', label: 'Google Docs', iconName: 'doc',
-pace: { before: 25, after: 55 },
-note: 'Reads the entire document and fills the ____ gaps in place; only material that is not already there gets appended.',
-noIdActions: ['insert', 'type', 'replace'],
-scan() {
-const ed = docEditor();
-const out = [];
-if (ed) {
-const node = docTarget();
-if (node) node.setAttribute('data-vpp', 1);
-idMap.set('1', node || ed);
-const body = docText();
-const preview = body ?  preview="${cut(body.replace(/\s+/g, ' '), 320)}" : ' preview="(not read yet)"';
-out.push([1] document-body label="Document body" (${(body.match(/\S+/g) || []).length} words, ${editable() ? 'editable' : 'read-only'})${preview});
+  id: 'docs', label: 'Google Docs', iconName: 'doc',
+  pace: { before: 25, after: 55 },
+  note: 'Reads the entire document and fills the ____ gaps in place; only material that is not already there gets appended.',
+  noIdActions: ['insert', 'type', 'replace'],
+  scan() {
+    const ed = docEditor();
+    const out = [];
+    if (ed) {
+      const node = docTarget();
+      if (node) node.setAttribute('data-vpp', 1);
+      idMap.set('1', node || ed);
+      const bodyTxt = docText();
+      const preview = bodyTxt ? ` preview="${cut(bodyTxt.replace(/\s+/g, ' '), 320)}"` : ' preview="(not read yet)"';
+      out.push(`[1] document-body label="Document body" (${(bodyTxt.match(/\S+/g) || []).length} words, ${editable() ? 'editable' : 'read-only'})${preview}`);
 
-    const blanks = docBlanks();
-    if (blanks.length) {
-      out.push(`BLANKS: ${blanks.length} fill-in-the-blank gap(s) marked ____ below. Each one gets a "replace" step: id B1…B${blanks.length}, in order, value = only the missing words. Do not retype their sentences.`);
-      blanks.slice(0, 80).forEach((b, i) => {
-        out.push(`  [B${i + 1}] context="${cut(b.raw.replace(/\s+/g, ' ').trim(), 200)}"`);
-      });
+      const blanks = docBlanks();
+      if (blanks.length) {
+        out.push(`BLANKS: ${blanks.length} fill-in-the-blank gap(s) marked ____ below. Each one gets a "replace" step: id B1…B${blanks.length}, in order, value = only the missing words. Do not retype their sentences.`);
+        blanks.slice(0, 80).forEach((b, i) => {
+          out.push(`  [B${i + 1}] context="${cut(b.raw.replace(/\s+/g, ' ').trim(), 200)}"`);
+        });
+      }
     }
-  }
-  let n = 1;
-  for (const el of document.querySelectorAll('#docs-toolbar [role=button][aria-label], [role=combobox][aria-label]')) {
-    if (n >= 30 || host?.contains(el) || !visible(el)) continue;
-    n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
-  }
-  const text = cfg.includeText ? cut(docText().replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000)) : '';
-  return { controls: out, text, images: [], sig: '', optionCount: 0 };
-},
-deepText: docTextDeep,
-images: docImages,
-writable(el) { return !el || !!el.closest('.kix-appview-editor, .kix-appview, #docs-editor, .docs-editor-container'); },
-async typeInto(el, text, atEnd) { return docsInsert(text, atEnd); },
-async replace(el, id, value, hint) { return docReplaceBlank(id, value, hint); },
-async format(action, value, prev) { return docsFormat(action, value, prev); },
-readBack() { return docText(); }
-
+    let n = 1;
+    for (const el of document.querySelectorAll('#docs-toolbar [role=button][aria-label], [role=combobox][aria-label]')) {
+      if (n >= 30 || host?.contains(el) || !visible(el)) continue;
+      n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
+    }
+    const text = cfg.includeText ? cut(docText().replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000)) : '';
+    return { controls: out, text, images: [], sig: '', optionCount: 0 };
+  },
+  deepText: docTextDeep,
+  images: docImages,
+  writable(el) { return !el || !!el.closest('.kix-appview-editor, .kix-appview, #docs-editor, .docs-editor-container'); },
+  async typeInto(el, text, atEnd) { return docsInsert(text, atEnd); },
+  async replace(el, id, value, hint) { return docReplaceBlank(id, value, hint); },
+  async format(action, value, prev) { return docsFormat(action, value, prev); },
+  readBack() { return docText(); }
 };
 
 const slidesAdapter = {
-id: 'slides', label: 'Google Slides', iconName: 'type',
-note: 'Click into a text box to enter edit mode, then type over its contents.',
-scan() {
-const out = []; let n = 0;
-for (const el of document.querySelectorAll('[contenteditable="true"], .sketchy-text-content')) {
-if (host?.contains(el) || !visible(el) || n >= 20) continue;
-n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
-out.push(${describe(el, n)} — active text box);
-}
-for (const el of document.querySelectorAll('input, [role=button][aria-label]')) {
-if (host?.contains(el) || !visible(el) || n >= 40) continue;
-n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
-}
-const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
-const text = cfg.includeText ? cut((box?.innerText || '').trim(), cfg.maxText) : '';
-return { controls: out, text, images: [], sig: '', optionCount: 0 };
-},
-async images() {
-const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
-return collectImages(box || document, 2);
-},
-async typeInto(el, text, atEnd, replace) {
-if (!el.isContentEditable) {
-el.click();
-await sleep(160);
-const box = document.querySelector('.sketchy-text-content[contenteditable="true"], [contenteditable="true"]');
-if (box) el = box;
-}
-return insertEditable(el, text, atEnd, replace);
-},
-async replace(el, id, value, hint) {
-if (!el) return false;
-return fillRunInEditable(el, value, hint);
-}
+  id: 'slides', label: 'Google Slides', iconName: 'type',
+  note: 'Click into a text box to enter edit mode, then type over its contents.',
+  scan() {
+    const out = []; let n = 0;
+    for (const el of document.querySelectorAll('[contenteditable="true"], .sketchy-text-content')) {
+      if (host?.contains(el) || !visible(el) || n >= 20) continue;
+      n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
+      out.push(`${describe(el, n)} — active text box`);
+    }
+    for (const el of document.querySelectorAll('input, [role=button][aria-label]')) {
+      if (host?.contains(el) || !visible(el) || n >= 40) continue;
+      n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
+    }
+    const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
+    const text = cfg.includeText ? cut((box?.innerText || '').trim(), cfg.maxText) : '';
+    return { controls: out, text, images: [], sig: '', optionCount: 0 };
+  },
+  async images() {
+    const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
+    return collectImages(box || document, 2);
+  },
+  async typeInto(el, text, atEnd, replace) {
+    if (!el.isContentEditable) {
+      el.click();
+      await sleep(160);
+      const box = document.querySelector('.sketchy-text-content[contenteditable="true"], [contenteditable="true"]');
+      if (box) el = box;
+    }
+    return insertEditable(el, text, atEnd, replace);
+  },
+  async replace(el, id, value, hint) {
+    if (!el) return false;
+    return fillRunInEditable(el, value, hint);
+  }
 };
 
 const sheetsAdapter = {
-id: 'sheets', label: 'Google Sheets', iconName: 'type', fast: true,
-pace: { before: 35, after: 50 },
-note: 'Canvas grid — the formula bar is the write target, Enter commits.',
-scan() {
-const bar = document.querySelector('#t-formula-bar-input, .waffle-name-box');
-const out = []; let n = 0;
-if (bar) { n++; bar.setAttribute('data-vpp', 1); idMap.set('1', bar); out.push('[1] input label="Formula bar" — cell value entry'); }
-for (const el of document.querySelectorAll('[role=button][aria-label], [role=combobox]')) {
-if (host?.contains(el) || !visible(el) || n >= 30) continue;
-n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
-}
-return { controls: out, text: '', images: [], sig: '', optionCount: 0 };
-},
-async typeInto(el, text) {
-el.focus();
-Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text);
-el.dispatchEvent(new Event('input', { bubbles: true }));
-el.dispatchEvent(new Event('change', { bubbles: true }));
-keyOn(el, 'Enter', 'Enter', 13, false);
-}
+  id: 'sheets', label: 'Google Sheets', iconName: 'type', fast: true,
+  pace: { before: 35, after: 50 },
+  note: 'Canvas grid — the formula bar is the write target, Enter commits.',
+  scan() {
+    const bar = document.querySelector('#t-formula-bar-input, .waffle-name-box');
+    const out = []; let n = 0;
+    if (bar) { n++; bar.setAttribute('data-vpp', 1); idMap.set('1', bar); out.push('[1] input label="Formula bar" — cell value entry'); }
+    for (const el of document.querySelectorAll('[role=button][aria-label], [role=combobox]')) {
+      if (host?.contains(el) || !visible(el) || n >= 30) continue;
+      n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
+    }
+    return { controls: out, text: '', images: [], sig: '', optionCount: 0 };
+  },
+  async typeInto(el, text) {
+    el.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    keyOn(el, 'Enter', 'Enter', 13, false);
+  }
 };
 
 const Q_BLOCK = '.freebirdFormviewerViewItemsItemItem, [role=listitem]';
 
 function questionTitle(block) {
-if (!block) return '';
-const t = block.querySelector(
-'[role=heading], .freebirdFormviewerViewItemsItemItemTitle, .M7eMe, .freebirdFormviewerViewItemsItemTitleContainer'
-);
-if (t) {
-const s = (t.innerText || '').replace(/\s+/g, ' ').trim();
-if (s) return s;
-}
-const line = (block.innerText || '').split('\n').map(x => x.trim())
-.find(x => x && !/^(your answer|*|required|optional)$/i.test(x));
-return line || '';
+  if (!block) return '';
+  const t = block.querySelector(
+    '[role=heading], .freebirdFormviewerViewItemsItemItemTitle, .M7eMe, .freebirdFormviewerViewItemsItemTitleContainer'
+  );
+  if (t) {
+    const s = (t.innerText || '').replace(/\s+/g, ' ').trim();
+    if (s) return s;
+  }
+  const line = (block.innerText || '').split('\n').map(x => x.trim())
+    .find(x => x && !/^(your answer|\*|required|optional)$/i.test(x));
+  return line || '';
 }
 
 function answerKey(block) {
-const lines = (block?.innerText || '').split('\n').map(x => x.trim());
-const i = lines.findIndex(x => /^correct answers?\s*:?$/i.test(x.replace(/[\s.:]+$/, '')));
-if (i < 0) return [];
-const multi = /answers/i.test(lines[i]);
-const out = [];
-for (let j = i + 1; j < lines.length && out.length < 12; j++) {
-const v = lines[j];
-if (!v) { if (out.length) break; } else {
-out.push(v);
-if (!multi) break;
-}
-}
-return out;
-}
-
-function choiceControls(block) {
-const map = new Map();
-const raw = [...block.querySelectorAll('input[type=checkbox], [role=checkbox]')].filter(visible);
-for (const el of raw) {
-const k = norm(optionText(el));
-if (!k) continue;
-const prev = map.get(k);
-if (!prev) { map.set(k, el); continue; }
-if (prev.tagName === 'INPUT' && el.tagName !== 'INPUT') map.set(k, el);
-}
-return map;
-}
-
-const formsAdapter = {
-id: 'forms', label: 'Google Forms', iconName: 'doc', fast: true,
-pace: { before: 25, after: 40 },
-note: 'One block per question: a Q line carrying the question text and its option count, then its controls with option text.',
-scan() {
-idMap = new Map();
-const out = []; let n = 0;
-for (const el of document.querySelectorAll('[data-vpp]')) {
-const v = Number(el.getAttribute('data-vpp'));
-if (v > n) n = v;
-}
-const add = el => {
-if (!el || host?.contains(el) || !visible(el)) return null;
-let id = el.getAttribute('data-vpp');
-if (!id) {
-if (n >= cfg.maxElements) return null;
-n++; id = String(n); el.setAttribute('data-vpp', id);
-}
-idMap.set(id, el);
-return id;
-};
-
-  const seen = new Set();
-  let qi = 0;
-
-  for (const b of this.blocks()) {
-    qi++;
-    const q = questionTitle(b);
-    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
-    const multi = boxes > 1;
-    const hasImg = !!b.querySelector('img');
-    const key = answerKey(b);
-    out.push(
-      `Q${qi} question="${cut(q || '(untitled question)', 220)}"` +
-      `${multi ? ` multi(${boxes})` : ''}${hasImg ? ' IMAGE' : ''}` +
-      `${key.length ? ` answers="${cut(key.join(' | '), 160)}"` : ''}`
-    );
-
-    const raw = [...b.querySelectorAll(SEL)].filter(el => !seen.has(el) && !host?.contains(el) && visible(el));
-    const picked = [];
-    const byOpt = new Map();
-    for (const el of raw) {
-      if (!isChoiceEl(el)) { picked.push(el); continue; }
-      const k = norm(optionText(el)) || ('#' + picked.length);
-      const at = byOpt.get(k);
-      if (at === undefined) { byOpt.set(k, picked.length); picked.push(el); }
-      else if (picked[at].tagName === 'INPUT' && el.tagName !== 'INPUT') picked[at] = el;
-    }
-
-    for (const el of picked) {
-      seen.add(el);
-      const id = add(el);
-      if (id) out.push(`  ${describe(el, id)}`);
-    }
-  }
-
-  let rest = 0;
-  for (const el of document.querySelectorAll(SEL)) {
-    if (!seen.has(el)) {
-      const id = add(el);
-      if (id) {
-        rest++;
-        out.push(`  ${describe(el, id)}`);
-      }
-    }
-  }
-  if (rest) out.push(`(above are ${rest} controls outside any question)`);
-
-  const main = document.querySelector('[role=main], .freebirdFormviewerViewFormContent');
-  const full = (main?.innerText || '').trim();
-  const graded = /^correct answers?:?$/im.test(full);
-  const text = cfg.includeText ? cut(full, Math.max(cfg.maxText, 16000)) : '';
-  return { controls: out, text, images: [], sig: '', optionCount: 0, graded };
-},
-async images(scope) {
-  if (!cfg.includeImages || !scope) return [];
-  const blocks = [...scope.querySelectorAll(Q_BLOCK)];
+  const lines = (block?.innerText || '').split('\n').map(x => x.trim());
+  const i = lines.findIndex(x => /^correct answers?\s*:?$/i.test(x.replace(/[\s.:]+$/, '')));
+  if (i < 0) return [];
+  const multi = /answers/i.test(lines[i]);
   const out = [];
-  for (let i = 0; i < blocks.length && out.length < 24; i++) {
-    const b = blocks[i];
-    if (b.querySelector('img')) {
-      const q = questionTitle(b).slice(0, 100);
-      for (const f of await collectImages(b, 2)) {
-        out.push({ ...f, alt: `image attached to Q${i + 1} "${q}" — ${f.alt}`.trim() });
-      }
+  for (let j = i + 1; j < lines.length && out.length < 12; j++) {
+    const v = lines[j];
+    if (!v) { if (out.length) break; } else {
+      out.push(v);
+      if (!multi) break;
     }
   }
   return out;
-},
-blocks() {
-  return [...document.querySelectorAll(Q_BLOCK)].filter(x => !host?.contains(x));
-},
-async typeInto(el, text, atEnd, replace) {
-  if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
-  return setNative(el, text);
-},
-async replace(el, id, value, hint) {
-  if (!el) return false;
-  if (el.isContentEditable) return fillRunInEditable(el, value, hint);
-  setNative(el, value);
-  return true;
 }
 
+function choiceControls(block) {
+  const map = new Map();
+  const raw = [...block.querySelectorAll('input[type=checkbox], [role=checkbox]')].filter(visible);
+  for (const el of raw) {
+    const k = norm(optionText(el));
+    if (!k) continue;
+    const prev = map.get(k);
+    if (!prev) { map.set(k, el); continue; }
+    if (prev.tagName === 'INPUT' && el.tagName !== 'INPUT') map.set(k, el);
+  }
+  return map;
+}
+
+const formsAdapter = {
+  id: 'forms', label: 'Google Forms', iconName: 'doc', fast: true,
+  pace: { before: 25, after: 40 },
+  note: 'One block per question: a Q line carrying the question text and its option count, then its controls with option text.',
+  scan() {
+    idMap = new Map();
+    const out = []; let n = 0;
+    for (const el of document.querySelectorAll('[data-vpp]')) {
+      const v = Number(el.getAttribute('data-vpp'));
+      if (v > n) n = v;
+    }
+    const add = el => {
+      if (!el || host?.contains(el) || !visible(el)) return null;
+      let id = el.getAttribute('data-vpp');
+      if (!id) {
+        if (n >= cfg.maxElements) return null;
+        n++; id = String(n); el.setAttribute('data-vpp', id);
+      }
+      idMap.set(id, el);
+      return id;
+    };
+
+    const seen = new Set();
+    let qi = 0;
+
+    for (const b of this.blocks()) {
+      qi++;
+      const q = questionTitle(b);
+      const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
+      const multi = boxes > 1;
+      const hasImg = !!b.querySelector('img');
+      const key = answerKey(b);
+      out.push(
+        `Q${qi} question="${cut(q || '(untitled question)', 220)}"` +
+        `${multi ? ` multi(${boxes})` : ''}${hasImg ? ' IMAGE' : ''}` +
+        `${key.length ? ` answers="${cut(key.join(' | '), 160)}"` : ''}`
+      );
+
+      const raw = [...b.querySelectorAll(SEL)].filter(el => !seen.has(el) && !host?.contains(el) && visible(el));
+      const picked = [];
+      const byOpt = new Map();
+      for (const el of raw) {
+        if (!isChoiceEl(el)) { picked.push(el); continue; }
+        const k = norm(optionText(el)) || ('#' + picked.length);
+        const at = byOpt.get(k);
+        if (at === undefined) { byOpt.set(k, picked.length); picked.push(el); }
+        else if (picked[at].tagName === 'INPUT' && el.tagName !== 'INPUT') picked[at] = el;
+      }
+
+      for (const el of picked) {
+        seen.add(el);
+        const id = add(el);
+        if (id) out.push(`  ${describe(el, id)}`);
+      }
+    }
+
+    let rest = 0;
+    for (const el of document.querySelectorAll(SEL)) {
+      if (!seen.has(el)) {
+        const id = add(el);
+        if (id) {
+          rest++;
+          out.push(`  ${describe(el, id)}`);
+        }
+      }
+    }
+    if (rest) out.push(`(above are ${rest} controls outside any question)`);
+
+    const main = document.querySelector('[role=main], .freebirdFormviewerViewFormContent');
+    const full = (main?.innerText || '').trim();
+    const graded = /^correct answers?:?$/im.test(full);
+    const text = cfg.includeText ? cut(full, Math.max(cfg.maxText, 16000)) : '';
+    return { controls: out, text, images: [], sig: '', optionCount: 0, graded };
+  },
+  async images(scope) {
+    if (!cfg.includeImages || !scope) return [];
+    const blocks = [...scope.querySelectorAll(Q_BLOCK)];
+    const out = [];
+    for (let i = 0; i < blocks.length && out.length < 24; i++) {
+      const b = blocks[i];
+      if (b.querySelector('img')) {
+        const q = questionTitle(b).slice(0, 100);
+        for (const f of await collectImages(b, 2)) {
+          out.push({ ...f, alt: `image attached to Q${i + 1} "${q}" — ${f.alt}`.trim() });
+        }
+      }
+    }
+    return out;
+  },
+  blocks() {
+    return [...document.querySelectorAll(Q_BLOCK)].filter(x => !host?.contains(x));
+  },
+  async typeInto(el, text, atEnd, replace) {
+    if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
+    return setNative(el, text);
+  },
+  async replace(el, id, value, hint) {
+    if (!el) return false;
+    if (el.isContentEditable) return fillRunInEditable(el, value, hint);
+    setNative(el, value);
+    return true;
+  }
 };
 
 /* ── live quiz engine ── */
 const QUIZ_HOSTS = [
-'wayground.com', 'quizizz.com', 'kahoot.it', 'create.kahoot.it',
-'blooket.com', 'play.blooket.com', 'gimkit.com', 'quizlet.com', 'classroom-screen.com',
-'quizizz.ai', 'splashlearn.com', 'prodigygame.com', 'ixl.com', 'edpuzzle.com',
-'nearpod.com', 'peardeck.com', 'socrative.com', 'formative.com', 'thatquiz.org'
+  'wayground.com', 'quizizz.com', 'kahoot.it', 'create.kahoot.it',
+  'blooket.com', 'play.blooket.com', 'gimkit.com', 'quizlet.com', 'classroom-screen.com',
+  'quizizz.ai', 'splashlearn.com', 'prodigygame.com', 'ixl.com', 'edpuzzle.com',
+  'nearpod.com', 'peardeck.com', 'socrative.com', 'formative.com', 'thatquiz.org'
 ];
 
 const OPTION_SEL = [
-'button', '[role=button]', '[role=option]', '[role=radio]', '[role=checkbox]',
-'label', 'li[tabindex]', 'input[type=radio]', 'input[type=checkbox]',
-'[data-testid*="answer" i]', '[data-testid*="option" i]',
-'[data-cy*="answer" i]', '[data-cy*="option" i]',
-'[class*="answer" i]', '[class*="option" i]', '[class*="choice" i]'
+  'button', '[role=button]', '[role=option]', '[role=radio]', '[role=checkbox]',
+  'label', 'li[tabindex]', 'input[type=radio]', 'input[type=checkbox]',
+  '[data-testid*="answer" i]', '[data-testid*="option" i]',
+  '[data-cy*="answer" i]', '[data-cy*="option" i]',
+  '[class*="answer" i]', '[class*="option" i]', '[class*="choice" i]'
 ].join(',');
 
 const ADVANCE_RE = /^(next|continue|submit|check|skip|done|enter|go on|submit answer|check answer|next question|continue quiz|finish|turn in|hand in)$/i;
 
 const quizAdapter = {
-id: 'quiz', label: 'Live quiz', iconName: 'play', auto: true,
-pace: { before: 80, after: 100 },
-paceFor() { return { before: 80, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
-note: 'One question at a time. Options are listed as "option" and a text answer box as "field". Answer, then advance if an advance control is listed.',
-scan() {
-idMap = new Map();
-const out = []; let n = 0;
-const add = el => {
-if (!el || host?.contains(el) || !visible(el)) return null;
-n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
-return [${n}];
-};
+  id: 'quiz', label: 'Live quiz', iconName: 'play', auto: true,
+  pace: { before: 80, after: 100 },
+  paceFor() { return { before: 80, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
+  note: 'One question at a time. Options are listed as "option" and a text answer box as "field". Answer, then advance if an advance control is listed.',
+  scan() {
+    idMap = new Map();
+    const out = []; let n = 0;
+    const add = el => {
+      if (!el || host?.contains(el) || !visible(el)) return null;
+      n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
+      return `[${n}]`;
+    };
 
-  const qEl = [...document.querySelectorAll(
-    '[data-testid*="question" i], [class*="question" i], [class*="prompt" i], h1, h2, [role=heading]'
-  )].filter(el => visible(el) && !host?.contains(el))
-    .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || null;
-  const q = (qEl?.innerText || '').trim().slice(0, 500);
-  if (qEl) { const tag = add(qEl); if (tag) out.push(`${tag} question-text text="${cut(q, 400)}"`); }
+    const qEl = [...document.querySelectorAll(
+      '[data-testid*="question" i], [class*="question" i], [class*="prompt" i], h1, h2, [role=heading]'
+    )].filter(el => visible(el) && !host?.contains(el))
+      .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || null;
+    const q = (qEl?.innerText || '').trim().slice(0, 500);
+    if (qEl) { const tag = add(qEl); if (tag) out.push(`${tag} question-text text="${cut(q, 400)}"`); }
 
-  const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
-  let options = [], advancers = [];
+    const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
+    let options = [], advancers = [];
 
-  for (const el of cands) {
-    const skip = el === qEl || (qEl && el.contains(qEl)) || host?.contains(el);
-    if (!skip) {
-      const t = optionText(el).trim();
-      if (ADVANCE_RE.test(t) || ADVANCE_RE.test((el.getAttribute('aria-label') || '').trim())) {
-        advancers.push(el);
-      } else if (t && t.length <= 200) {
-        options.push(el);
+    for (const el of cands) {
+      const skip = el === qEl || (qEl && el.contains(qEl)) || host?.contains(el);
+      if (!skip) {
+        const t = optionText(el).trim();
+        if (ADVANCE_RE.test(t) || ADVANCE_RE.test((el.getAttribute('aria-label') || '').trim())) {
+          advancers.push(el);
+        } else if (t && t.length <= 200) {
+          options.push(el);
+        }
       }
     }
-  }
 
-  const clicky = options.filter(o =>
-    o.tagName === 'BUTTON' || o.tagName === 'INPUT' || o.getAttribute('role') === 'button' ||
-    o.getAttribute('draggable') === 'true' || o.hasAttribute('tabindex') ||
-    ['radio', 'checkbox', 'option'].includes(o.getAttribute('role')));
-  if (clicky.length) options = clicky;
-  else options = options.filter(o => !options.some(x => x !== o && o.contains(x)));
+    const clicky = options.filter(o =>
+      o.tagName === 'BUTTON' || o.tagName === 'INPUT' || o.getAttribute('role') === 'button' ||
+      o.getAttribute('draggable') === 'true' || o.hasAttribute('tabindex') ||
+      ['radio', 'checkbox', 'option'].includes(o.getAttribute('role')));
+    if (clicky.length) options = clicky;
+    else options = options.filter(o => !options.some(x => x !== o && o.contains(x)));
 
-  const seen = new Set();
-  options = options.filter(o => {
-    const k = norm(optionText(o));
-    if (!k || seen.has(k)) return false;
-    seen.add(k);
+    const seen = new Set();
+    options = options.filter(o => {
+      const k = norm(optionText(o));
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+
+    for (const el of options.slice(0, 12)) {
+      const tag = add(el);
+      if (tag) out.push(`${tag} option ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+    }
+
+    const fields = [...document.querySelectorAll('input[type=text], input:not([type]), textarea, [contenteditable=true]')]
+      .filter(el => visible(el) && !host?.contains(el) && !seen.has(el) && !options.includes(el))
+      .slice(0, 2);
+    for (const el of fields) {
+      const tag = add(el);
+      if (tag) out.push(`${tag} field ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+    }
+
+    for (const el of advancers.slice(0, 3)) {
+      const tag = add(el);
+      if (tag) out.push(`${tag} advance ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+    }
+    for (const el of [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [class*="target" i]')].filter(el => visible(el) && !host?.contains(el)).slice(0, 6)) {
+      const tag = add(el);
+      if (tag) out.push(`${tag} drop-zone ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
+    }
+
+    return {
+      controls: out,
+      text: cfg.includeText ? cut(q, 900) : '',
+      images: [],
+      sig: norm(q) + '|' + options.length + '|' + fields.length,
+      optionCount: options.length,
+      hasQuestion: !!q
+    };
+  },
+  async images(scope) {
+    const box = scope?.querySelector?.('[class*="question" i], [data-testid*="question" i]') || document;
+    return collectImages(box, 2);
+  },
+  async typeInto(el, text, atEnd, replace) {
+    if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
+    return typeIntoInput(el, text);
+  },
+  async replace(el, id, value, hint) {
+    if (!el) return false;
+    if (el.isContentEditable) return fillRunInEditable(el, value, hint);
+    setNative(el, value);
     return true;
-  });
-
-  for (const el of options.slice(0, 12)) {
-    const tag = add(el);
-    if (tag) out.push(`${tag} option ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
   }
-
-  const fields = [...document.querySelectorAll('input[type=text], input:not([type]), textarea, [contenteditable=true]')]
-    .filter(el => visible(el) && !host?.contains(el) && !seen.has(el) && !options.includes(el))
-    .slice(0, 2);
-  for (const el of fields) {
-    const tag = add(el);
-    if (tag) out.push(`${tag} field ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-  }
-
-  for (const el of advancers.slice(0, 3)) {
-    const tag = add(el);
-    if (tag) out.push(`${tag} advance ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-  }
-  for (const el of [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [class*="target" i]')].filter(el => visible(el) && !host?.contains(el)).slice(0, 6)) {
-    const tag = add(el);
-    if (tag) out.push(`${tag} drop-zone ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
-  }
-
-  return {
-    controls: out,
-    text: cfg.includeText ? cut(q, 900) : '',
-    images: [],
-    sig: norm(q) + '|' + options.length + '|' + fields.length,
-    optionCount: options.length,
-    hasQuestion: !!q
-  };
-},
-async images(scope) {
-  const box = scope?.querySelector?.('[class*="question" i], [data-testid*="question" i]') || document;
-  return collectImages(box, 2);
-},
-async typeInto(el, text, atEnd, replace) {
-  if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
-  return typeIntoInput(el, text);
-},
-async replace(el, id, value, hint) {
-  if (!el) return false;
-  if (el.isContentEditable) return fillRunInEditable(el, value, hint);
-  setNative(el, value);
-  return true;
-}
-
 };
 
 function looksLikeQuiz() {
-const heads = [...document.querySelectorAll('h1, h2, [role=heading], [class*="question" i], [class*="prompt" i]')]
-.filter(el => visible(el) && !host?.contains(el));
-if (!heads.length) return false;
-const q = heads.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0];
-if (!q || (q.innerText || '').trim().length < 8) return false;
+  const heads = [...document.querySelectorAll('h1, h2, [role=heading], [class*="question" i], [class*="prompt" i]')]
+    .filter(el => visible(el) && !host?.contains(el));
+  if (!heads.length) return false;
+  const q = heads.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0];
+  if (!q || (q.innerText || '').trim().length < 8) return false;
 
-const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
-const opts = cands.filter(el => {
-  const t = optionText(el).trim();
-  return t && t.length < 200 && !ADVANCE_RE.test(t);
-});
-if (opts.length < 2 || opts.length > 12) return false;
+  const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
+  const opts = cands.filter(el => {
+    const t = optionText(el).trim();
+    return t && t.length < 200 && !ADVANCE_RE.test(t);
+  });
+  if (opts.length < 2 || opts.length > 12) return false;
 
-const textFields = [...document.querySelectorAll('input[type=text], textarea')].filter(el => visible(el) && !host?.contains(el)).length;
-return textFields <= 2;
-
+  const textFields = [...document.querySelectorAll('input[type=text], textarea')].filter(el => visible(el) && !host?.contains(el)).length;
+  return textFields <= 2;
 }
 
 function pickAdapter() {
-const h = location.hostname.replace(/^www./, '');
-const p = location.pathname;
-if (h === 'docs.google.com') {
-if (p.startsWith('/document')) return docsAdapter;
-if (p.startsWith('/presentation')) return slidesAdapter;
-if (p.startsWith('/spreadsheets')) return sheetsAdapter;
-if (p.startsWith('/forms')) return formsAdapter;
-}
-if (QUIZ_HOSTS.some(x => h === x || h.endsWith('.' + x))) return quizAdapter;
-if (looksLikeQuiz()) return quizAdapter;
-return genericAdapter;
+  const h = location.hostname.replace(/^www\./, '');
+  const p = location.pathname;
+  if (h === 'docs.google.com') {
+    if (p.startsWith('/document')) return docsAdapter;
+    if (p.startsWith('/presentation')) return slidesAdapter;
+    if (p.startsWith('/spreadsheets')) return sheetsAdapter;
+    if (p.startsWith('/forms')) return formsAdapter;
+  }
+  if (QUIZ_HOSTS.some(x => h === x || h.endsWith('.' + x))) return quizAdapter;
+  if (looksLikeQuiz()) return quizAdapter;
+  return genericAdapter;
 }
 let adapter = genericAdapter;
 
@@ -2141,420 +2125,414 @@ const hasRunOptions = () => !!adapter.blocks || adapter.id === 'docs';
 
 /* ═══════════════════════ coverage ═══════════════════════ */
 function uncovered() {
-if (!adapter.blocks) return [];
-const used = new Set(steps.map(s => String(s.id)));
-return adapter.blocks().filter(b => {
-const ids = [...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id);
-return ids.length > 0 && !ids.some(id => used.has(id));
-});
+  if (!adapter.blocks) return [];
+  const used = new Set(steps.map(s => String(s.id)));
+  return adapter.blocks().filter(b => {
+    const ids = [...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id);
+    return ids.length > 0 && !ids.some(id => used.has(id));
+  });
 }
 
 function answered() {
-if (!adapter.blocks) return null;
-return { total: adapter.blocks().length, left: uncovered().length };
+  if (!adapter.blocks) return null;
+  return { total: adapter.blocks().length, left: uncovered().length };
 }
 
 async function topUp(ctx) {
-const left = uncovered();
-if (!left.length) return;
-const listing = left.slice(0, 60).map(b => {
-const q = adapter.id === 'forms' ? questionTitle(b) : questionFor(b.querySelector(SEL));
-const key = answerKey(b);
-const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
-const ctl = [...idMap.entries()].filter(([, el]) => b.contains(el))
-.map(([id, el]) => ${id}=${describe(el, id).replace(/^\[\d+\]\s*/, '')}).join('\n   ');
-return Q "${cut(q || (b.innerText || '').trim().split('\n')[0], 180)}"${boxes > 1 ?  multi(${boxes}): ''}${key.length ? answers="${key.join(' | ')}" : ''}\n   ${ctl};
-}).join('\n');
+  const left = uncovered();
+  if (!left.length) return;
+  const listing = left.slice(0, 60).map(b => {
+    const q = adapter.id === 'forms' ? questionTitle(b) : questionFor(b.querySelector(SEL));
+    const key = answerKey(b);
+    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]').length;
+    const ctl = [...idMap.entries()].filter(([, el]) => b.contains(el))
+      .map(([id, el]) => `${id}=${describe(el, id).replace(/^\[\d+\]\s*/, '')}`).join('\n   ');
+    return `Q "${cut(q || (b.innerText || '').trim().split('\n')[0], 180)}"${boxes > 1 ? ` multi(${boxes})` : ''}${key.length ? ` answers="${key.join(' | ')}"` : ''}\n   ${ctl}`;
+  }).join('\n');
 
-const extra = await callModel(`${ctx}
+  const extra = await callModel(`${ctx}
 
 Already planned:
-${steps.map(s => ${s.action} ${s.label || s.id}).join(', ')}
+${steps.map(s => `${s.action} ${s.label || s.id}`).join(', ')}
 
 These questions still have NO step. Answer each of them specifically, ticking every correct option on multi questions. Return a plan containing ONLY steps for them, covering all of them:
 ${listing}`, lastImages);
 
-const have = new Set(steps.map(s => String(s.id)));
-for (const s of extra.steps || []) {
-  if (s && s.action && !have.has(String(s.id))) { steps.push(s); have.add(String(s.id)); }
-}
-sanitizeSteps();
-
+  const have = new Set(steps.map(s => String(s.id)));
+  for (const s of extra.steps || []) {
+    if (s && s.action && !have.has(String(s.id))) { steps.push(s); have.add(String(s.id)); }
+  }
+  sanitizeSteps();
 }
 
 /* ═══════════════════════ ui ═══════════════════════ */
 function makeRoot() {
-root = {
-get isConnected() { return !!host && host.isConnected; },
-getElementById: id => host.querySelector('#' + id),
-querySelector: s => host.querySelector(s),
-querySelectorAll: s => host.querySelectorAll(s),
-appendChild: n => host.appendChild(n)
-};
+  root = {
+    get isConnected() { return !!host && host.isConnected; },
+    getElementById: id => host.querySelector('#' + id),
+    querySelector: s => host.querySelector(s),
+    querySelectorAll: s => host.querySelectorAll(s),
+    appendChild: n => host.appendChild(n)
+  };
 }
 
 function build() {
-if (host && host.isConnected) return;
-host = document.createElement('div');
-host.className = 'vpp-root';
-makeRoot();
+  if (host && host.isConnected) return;
+  host = document.createElement('div');
+  host.className = 'vpp-root';
+  makeRoot();
 
-if (!document.getElementById('vpp-style')) {
-  const st = document.createElement('style');
-  st.id = 'vpp-style';
-  st.textContent = CSS;
-  (document.head || document.documentElement).appendChild(st);
-}
+  if (!document.getElementById('vpp-style')) {
+    const st = document.createElement('style');
+    st.id = 'vpp-style';
+    st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
 
-panel = document.createElement('div');
-panel.className = 'wrap vpp-glass';
-panel.style.display = 'none';
-setHTML(panel, `
-  <header>
-    <div class="mark">${LOGO}</div>
-    <div class="hd"><b>Page Pilot</b><span id="ctx">Ctrl+Alt+P · Esc closes</span></div>
-    <button class="ico" id="gear" title="Settings">${icon('settings')}</button>
-    <button class="ico" id="close" title="Close">${icon('x')}</button>
-  </header>
-  <div class="scroll" id="body"></div>
-  <footer>
-    <div class="row">
-      <button class="btn go" id="approve" disabled>${icon('check')} Approve &amp; run</button>
-      <button class="btn ghost" id="deny" disabled>${icon('x')} Deny</button>
-    </div>
-    <div class="composer">
-      <textarea id="input" placeholder="Or describe the task… (Ctrl+Enter)"></textarea>
-      <button class="send" id="send" title="Send">${icon('send')}</button>
-    </div>
-  </footer>`);
-host.appendChild(panel);
-body = root.getElementById('body'); input = root.getElementById('input');
+  panel = document.createElement('div');
+  panel.className = 'wrap vpp-glass';
+  panel.style.display = 'none';
+  setHTML(panel, `
+    <header>
+      <div class="mark">${LOGO}</div>
+      <div class="hd"><b>Page Pilot</b><span id="ctx">Ctrl+Alt+P · Esc closes</span></div>
+      <button class="ico" id="gear" title="Settings">${icon('settings')}</button>
+      <button class="ico" id="close" title="Close">${icon('x')}</button>
+    </header>
+    <div class="scroll" id="body"></div>
+    <footer>
+      <div class="row">
+        <button class="btn go" id="approve" disabled>${icon('check')} Approve &amp; run</button>
+        <button class="btn ghost" id="deny" disabled>${icon('x')} Deny</button>
+      </div>
+      <div class="composer">
+        <textarea id="input" placeholder="Or describe the task… (Ctrl+Enter)"></textarea>
+        <button class="send" id="send" title="Send">${icon('send')}</button>
+      </div>
+    </footer>`);
+  host.appendChild(panel);
+  body = root.getElementById('body'); input = root.getElementById('input');
 
-autoPill = document.createElement('div');
-autoPill.className = 'auto';
-autoPill.style.display = 'none';
-setHTML(autoPill, '<div class="spin"></div>');
-host.appendChild(autoPill);
+  autoPill = document.createElement('div');
+  autoPill.className = 'auto';
+  autoPill.style.display = 'none';
+  setHTML(autoPill, '<div class="spin"></div>');
+  host.appendChild(autoPill);
 
-root.getElementById('close').onclick = close;
-root.getElementById('gear').onclick = settings;
-root.getElementById('approve').onclick = approve;
-root.getElementById('deny').onclick = deny;
-root.getElementById('send').onclick = () => ask(input.value.trim());
-input.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(input.value.trim()); }
-  if (e.key === 'Escape') { e.stopPropagation(); close(); }
-});
-panel.addEventListener('pointermove', e => {
-  const b = e.target.closest?.('.btn');
-  if (!b) return;
-  const r = b.getBoundingClientRect();
-  b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
-  b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
-});
-drag(panel.querySelector('header'), panel);
-document.documentElement.appendChild(host);
-applyTheme();
-
+  root.getElementById('close').onclick = close;
+  root.getElementById('gear').onclick = settings;
+  root.getElementById('approve').onclick = approve;
+  root.getElementById('deny').onclick = deny;
+  root.getElementById('send').onclick = () => ask(input.value.trim());
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(input.value.trim()); }
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+  });
+  panel.addEventListener('pointermove', e => {
+    const b = e.target.closest?.('.btn');
+    if (!b) return;
+    const r = b.getBoundingClientRect();
+    b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+    b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+  });
+  drag(panel.querySelector('header'), panel);
+  document.documentElement.appendChild(host);
+  applyTheme();
 }
 
 let pillTimer = 0;
 function showAuto() {
-if (!autoPill) return;
-clearTimeout(pillTimer);
-if (!autoPill.firstElementChild) setHTML(autoPill, '<div class="spin"></div>');
-autoPill.style.display = 'flex';
+  if (!autoPill) return;
+  clearTimeout(pillTimer);
+  if (!autoPill.firstElementChild) setHTML(autoPill, '<div class="spin"></div>');
+  autoPill.style.display = 'flex';
 }
 function hideAuto(delay = 0) {
-clearTimeout(pillTimer);
-pillTimer = setTimeout(() => { if (autoPill) autoPill.style.display = 'none'; }, delay);
+  clearTimeout(pillTimer);
+  pillTimer = setTimeout(() => { if (autoPill) autoPill.style.display = 'none'; }, delay);
 }
 
 function drag(handle, el) {
-let sx, sy, ox, oy, on = false;
-handle.addEventListener('pointerdown', e => {
-if (e.target.closest('button')) return;
-on = true; handle.classList.add('drag');
-const r = el.getBoundingClientRect();
-el.style.right = 'auto'; el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
-sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
-try { handle.setPointerCapture(e.pointerId); } catch {}
-});
-handle.addEventListener('pointermove', e => {
-if (!on) return;
-const w = el.offsetWidth, h = el.offsetHeight;
-const maxL = Math.max(6, innerWidth - w - 6);
-const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
-const l = Math.min(Math.max(6, ox + e.clientX - sx), maxL);
-const t = Math.min(Math.max(6, oy + e.clientY - sy), maxT);
-el.style.left = l + 'px';
-el.style.top = t + 'px';
-pos = { left: l, top: t };
-});
-handle.addEventListener('pointerup', e => {
-on = false; handle.classList.remove('drag');
-try { handle.releasePointerCapture(e.pointerId); } catch {}
-placePanel();
-savePos();
-});
+  let sx, sy, ox, oy, on = false;
+  handle.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    on = true; handle.classList.add('drag');
+    const r = el.getBoundingClientRect();
+    el.style.right = 'auto'; el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
+    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
+    try { handle.setPointerCapture(e.pointerId); } catch {}
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!on) return;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const maxL = Math.max(6, innerWidth - w - 6);
+    const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
+    const l = Math.min(Math.max(6, ox + e.clientX - sx), maxL);
+    const t = Math.min(Math.max(6, oy + e.clientY - sy), maxT);
+    el.style.left = l + 'px';
+    el.style.top = t + 'px';
+    pos = { left: l, top: t };
+  });
+  handle.addEventListener('pointerup', e => {
+    on = false; handle.classList.remove('drag');
+    try { handle.releasePointerCapture(e.pointerId); } catch {}
+    placePanel();
+    savePos();
+  });
 }
 
 function toggle() {
-try {
-if (!host || !host.isConnected) {
-dropGlass();
-host = null; root = null; panel = null;
-build();
-}
-panel.style.display === 'none' ? open() : close();
-} catch (e) {
-console.warn('[Page Pilot] toggle failed', e);
-}
+  try {
+    if (!host || !host.isConnected) {
+      dropGlass();
+      host = null; root = null; panel = null;
+      build();
+    }
+    panel.style.display === 'none' ? open() : close();
+  } catch (e) {
+    console.warn('[Page Pilot] toggle failed', e);
+  }
 }
 
 function open() {
-build();
-adapter = pickAdapter();
-reveal();
-root.getElementById('ctx').textContent = Ctrl+Alt+P · ${adapter.label};
-if (!cfg.apiKey) return settings();
-if (!steps.length && !busy) welcome();
-input.focus();
+  build();
+  adapter = pickAdapter();
+  reveal();
+  root.getElementById('ctx').textContent = `Ctrl+Alt+P · ${adapter.label}`;
+  if (!cfg.apiKey) return settings();
+  if (!steps.length && !busy) welcome();
+  input.focus();
 }
 
 function close() {
-if (host) panel.style.display = 'none';
-savePos();
-abortAll();
-setBusy(false);
-clearMarks();
-hideAuto(0);
+  if (host) panel.style.display = 'none';
+  savePos();
+  abortAll();
+  setBusy(false);
+  clearMarks();
+  hideAuto(0);
 }
 
-const loading = msg => 
-    <div class="load">
-      <div class="load-top"><div class="spin"></div><span>${esc(msg)}</span></div>
-      <div class="load-sub" id="loadsub"></div>
-      <div class="skel" style="width:62%"></div>
-      <div class="skel" style="width:91%"></div>
-      <div class="skel" style="width:47%"></div>
-      <div class="skel" style="width:74%"></div>
-    </div>;
+const loading = msg => `
+  <div class="load">
+    <div class="load-top"><div class="spin"></div><span>${esc(msg)}</span></div>
+    <div class="load-sub" id="loadsub"></div>
+    <div class="skel" style="width:62%"></div>
+    <div class="skel" style="width:91%"></div>
+    <div class="skel" style="width:47%"></div>
+    <div class="skel" style="width:74%"></div>
+  </div>`;
 
 function setStatus(msg) {
-const el = body?.querySelector('#loadsub');
-if (el) setHTML(el, msg ? ${icon('clock')} ${esc(msg)} : '');
+  const el = body?.querySelector('#loadsub');
+  if (el) setHTML(el, msg ? `${icon('clock')} ${esc(msg)}` : '');
 }
 
 function welcome() {
-setHTML(body, 
-      <div class="empty">
-        <div class="orb">${icon('search', 22)}</div>
-        <p>Ready to read this page.</p>
-        <small>Scan it, or press Ctrl+Alt+- to just go.</small>
-      </div>
-      <div class="row" style="margin-top:16px">
-        <button class="btn go" id="scan">${icon('search')} Scan page</button>
-      </div>);
-body.querySelector('#scan').onclick = () => ask('');
-buttons(false);
+  setHTML(body, `
+    <div class="empty">
+      <div class="orb">${icon('search', 22)}</div>
+      <p>Ready to read this page.</p>
+      <small>Scan it, or press Ctrl+Alt+- to just go.</small>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <button class="btn go" id="scan">${icon('search')} Scan page</button>
+    </div>`);
+  body.querySelector('#scan').onclick = () => ask('');
+  buttons(false);
 }
 
 const buttons = on => {
-if (!root) return;
-root.getElementById('approve').disabled = !on || checks.some(c => !c.ok);
-root.getElementById('deny').disabled = !on;
+  if (!root) return;
+  root.getElementById('approve').disabled = !on || checks.some(c => !c.ok);
+  root.getElementById('deny').disabled = !on;
 };
 
 /* ═══════════════════════ settings ═══════════════════════ */
-let draft = null;
-
 const TABS = [
-['main', 'Main'],
-['forms', 'Forms'],
-['wayground', 'Wayground'],
-['ui', 'UI']
+  ['main', 'Main'],
+  ['forms', 'Forms'],
+  ['wayground', 'Wayground'],
+  ['ui', 'UI']
 ];
 
 function slider(id, label, value, min, max, step, suffix) {
-const pct = Math.round(((value - min) / (max - min)) * 100);
-return <label class="f">${label}<span class="num" id="${id}v">${value}${suffix}</span></label>
-      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${pct}%">;
+  const pct = Math.round(((value - min) / (max - min)) * 100);
+  return `<label class="f">${label}<span class="num" id="${id}v">${value}${suffix}</span></label>
+    <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${pct}%">`;
 }
 
 function sectionHTML(name) {
-if (name === 'main') {
-return 
-        <label class="f">Gemini API key</label>
-        <input type="password" id="k" placeholder="AIza…" value="${esc(draft.apiKey)}">
-        <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
-        <label class="f">Model<span class="num">locked</span></label>
-        <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
-        <div class="hint">Fixed for consistency. Busy or missing models fall through to flash-lite, then 2.0-flash.</div>
-        ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
-        <div class="hint">0 types instantly. Above 20 it types character by character.</div>
-        <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
-        <label class="chk"><input type="checkbox" id="i" ${draft.includeImages ? 'checked' : ''}> Send images (vision)</label>
-        <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second model review pass (2× requests)</label>;
-}
+  if (name === 'main') {
+    return `
+      <label class="f">Gemini API key</label>
+      <input type="password" id="k" placeholder="AIza…" value="${esc(draft.apiKey)}">
+      <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
+      <label class="f">Model<span class="num">locked</span></label>
+      <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
+      <div class="hint">Fixed for consistency. Busy or missing models fall through to flash-lite, then 2.0-flash.</div>
+      ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
+      <div class="hint">0 types instantly. Above 20 it types character by character.</div>
+      <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
+      <label class="chk"><input type="checkbox" id="i" ${draft.includeImages ? 'checked' : ''}> Send images (vision)</label>
+      <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second model review pass (2× requests)</label>`;
+  }
 
-if (name === 'forms') {
+  if (name === 'forms') {
+    return `
+      <label class="chk"><input type="checkbox" id="sa" ${draft.silentAnswers ? 'checked' : ''}> Silent answers — tint the correct ones grey, skip the chatter</label>
+      <div class="hint">Only the corner spinner shows, and nothing is submitted.</div>
+      <label class="chk"><input type="checkbox" id="as" ${draft.autoSubmit ? 'checked' : ''}> Auto-submit on Approve</label>
+      <div class="hint">Ctrl+Alt+- never submits. Only the Approve button can, and only when silent answers is off.</div>
+      <div class="hint" style="margin-top:4px">Multi-select questions are reconciled against the printed key after the run: only the listed options stay ticked, everything else is cleared.</div>`;
+  }
+
+  if (name === 'wayground') {
+    return `
+      <label class="chk"><input type="checkbox" id="a" ${draft.autoRounds ? 'checked' : ''}> Auto-advance through rounds</label>
+      <div class="hint">Answers, waits for the next question, answers again. Also covers Quizizz, Kahoot, Blooket, Gimkit and the rest.</div>
+      ${slider('qd', 'Pause after answering', draft.quizDelay, 0, 900, 20, ' ms')}
+      <div class="hint">Longer gives slow quizzes time to register the click before it moves on.</div>`;
+  }
+
   return `
-    <label class="chk"><input type="checkbox" id="sa" ${draft.silentAnswers ? 'checked' : ''}> Silent answers — tint the correct ones grey, skip the chatter</label>
-    <div class="hint">Only the corner spinner shows, and nothing is submitted.</div>
-    <label class="chk"><input type="checkbox" id="as" ${draft.autoSubmit ? 'checked' : ''}> Auto-submit on Approve</label>
-    <div class="hint">Ctrl+Alt+- never submits. Only the Approve button can, and only when silent answers is off.</div>
-    <div class="hint" style="margin-top:4px">Multi-select questions are reconciled against the printed key after the run: only the listed options stay ticked, everything else is cleared.</div>`;
-}
-
-if (name === 'wayground') {
-  return `
-    <label class="chk"><input type="checkbox" id="a" ${draft.autoRounds ? 'checked' : ''}> Auto-advance through rounds</label>
-    <div class="hint">Answers, waits for the next question, answers again. Also covers Quizizz, Kahoot, Blooket, Gimkit and the rest.</div>
-    ${slider('qd', 'Pause after answering', draft.quizDelay, 0, 900, 20, ' ms')}
-    <div class="hint">Longer gives slow quizzes time to register the click before it moves on.</div>`;
-}
-
-return `
-  <label class="f">Appearance</label>
-  <div class="seg">
-    <button data-theme="glass" class="${draft.theme === 'glass' ? 'on' : ''}"><span class="sw glass"></span>Glass</button>
-    <button data-theme="dark" class="${draft.theme === 'dark' ? 'on' : ''}"><span class="sw dark"></span>Dark</button>
-  </div>
-  <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
-  <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
-  <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
-  <div class="hint">The panel remembers where you left it, on every site.</div>`;
-
+    <label class="f">Appearance</label>
+    <div class="seg">
+      <button data-theme="glass" class="${draft.theme === 'glass' ? 'on' : ''}"><span class="sw glass"></span>Glass</button>
+      <button data-theme="dark" class="${draft.theme === 'dark' ? 'on' : ''}"><span class="sw dark"></span>Dark</button>
+    </div>
+    <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
+    <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
+    <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
+    <div class="hint">The panel remembers where you left it, on every site.</div>`;
 }
 
 function wireSection(name) {
-const bind = (id, key, kind) => {
-const el = body.querySelector('#' + id);
-if (!el) return;
-el.addEventListener(kind === 'check' ? 'change' : 'input', () => {
-draft[key] = kind === 'check' ? el.checked : Number(el.value);
-if (kind !== 'check') {
-const v = body.querySelector('#' + id + 'v');
-if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
-el.style.setProperty('--p', Math.round((el.value / el.max) * 100) + '%');
-}
-if (key === 'motion') {
-cfg.motion = draft.motion;
-store.write(cfg);
-applyTheme();
-}
-});
-};
+  const bind = (id, key, kind) => {
+    const el = body.querySelector('#' + id);
+    if (!el) return;
+    el.addEventListener(kind === 'check' ? 'change' : 'input', () => {
+      draft[key] = kind === 'check' ? el.checked : Number(el.value);
+      if (kind !== 'check') {
+        const v = body.querySelector('#' + id + 'v');
+        if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
+        el.style.setProperty('--p', Math.round(((el.value - el.min) / (el.max - el.min)) * 100) + '%');
+      }
+      if (key === 'motion') {
+        cfg.motion = draft.motion;
+        store.write(cfg);
+        applyTheme();
+      }
+    });
+  };
 
-const text = (id, key) => {
-  const el = body.querySelector('#' + id);
-  if (el) el.addEventListener('input', () => { draft[key] = el.value; });
-};
+  const text = (id, key) => {
+    const el = body.querySelector('#' + id);
+    if (el) el.addEventListener('input', () => { draft[key] = el.value; });
+  };
 
-if (name === 'main') {
-  text('k', 'apiKey');
-  bind('s', 'typeSpeed', 'range');
-  bind('t', 'includeText', 'check');
-  bind('i', 'includeImages', 'check');
-  bind('r', 'review', 'check');
-} else if (name === 'forms') {
-  bind('sa', 'silentAnswers', 'check');
-  bind('as', 'autoSubmit', 'check');
-} else if (name === 'wayground') {
-  bind('a', 'autoRounds', 'check');
-  bind('qd', 'quizDelay', 'range');
-} else {
-  bind('mo', 'motion', 'check');
-  body.querySelectorAll('[data-theme]').forEach(b => {
-    b.onclick = () => {
-      draft.theme = b.dataset.theme;
-      cfg.theme = draft.theme;
+  if (name === 'main') {
+    text('k', 'apiKey');
+    bind('s', 'typeSpeed', 'range');
+    bind('t', 'includeText', 'check');
+    bind('i', 'includeImages', 'check');
+    bind('r', 'review', 'check');
+  } else if (name === 'forms') {
+    bind('sa', 'silentAnswers', 'check');
+    bind('as', 'autoSubmit', 'check');
+  } else if (name === 'wayground') {
+    bind('a', 'autoRounds', 'check');
+    bind('qd', 'quizDelay', 'range');
+  } else {
+    bind('mo', 'motion', 'check');
+    body.querySelectorAll('[data-theme]').forEach(b => {
+      b.onclick = () => {
+        draft.theme = b.dataset.theme;
+        cfg.theme = draft.theme;
+        store.write(cfg);
+        applyTheme();
+        body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
+      };
+    });
+    const reset = body.querySelector('#reset');
+    if (reset) reset.onclick = () => {
+      const keepKey = draft.apiKey;
+      draft = { ...DEFAULTS, apiKey: keepKey };
+      cfg = { ...draft };
       store.write(cfg);
       applyTheme();
-      body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
+      setTab('main');
+      toast('Settings reset');
     };
-  });
-  const reset = body.querySelector('#reset');
-  if (reset) reset.onclick = () => {
-    const keepKey = draft.apiKey;
-    draft = { ...DEFAULTS, apiKey: keepKey };
-    cfg = { ...draft };
-    store.write(cfg);
-    applyTheme();
-    setTab('main');
-    toast('Settings reset');
-  };
-}
-
+  }
 }
 
 let toastTimer = 0;
 function toast(msg) {
-if (!panel) return;
-let t = panel.querySelector('.toast');
-if (!t) {
-t = document.createElement('div');
-t.className = 'toast';
-t.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;' +
-'padding:7px 14px;border-radius:999px;background:#fff;color:#0d0f16;font:600 11px/1 inherit;' +
-'box-shadow:0 8px 24px rgba(0,0,0,.5);animation:vppStepIn .2s;pointer-events:none';
-panel.appendChild(t);
-}
-t.textContent = msg;
-clearTimeout(toastTimer);
-toastTimer = setTimeout(() => t.remove(), 1600);
+  if (!panel) return;
+  let t = panel.querySelector('.toast');
+  if (!t) {
+    t = document.createElement('div');
+    t.className = 'toast';
+    t.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;' +
+      'padding:7px 14px;border-radius:999px;background:#fff;color:#0d0f16;font:600 11px/1 inherit;' +
+      'box-shadow:0 8px 24px rgba(0,0,0,.5);animation:vppStepIn .2s;pointer-events:none';
+    panel.appendChild(t);
+  }
+  t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 1600);
 }
 
 function setTab(name) {
-const tabs = [...body.querySelectorAll('.tab')];
-const i = tabs.findIndex(t => t.dataset.tab === name);
-if (i < 0) return;
-tabs.forEach((t, k) => t.classList.toggle('on', k === i));
-const bar = body.querySelector('.tabs');
-if (bar) bar.style.setProperty('--i', i);
-const old = body.querySelector('#sec');
-const sec = document.createElement('div');
-sec.className = 'sec';
-sec.id = 'sec';
-setHTML(sec, sectionHTML(name));
-if (old) old.replaceWith(sec); else body.appendChild(sec);
-wireSection(name);
+  const tabs = [...body.querySelectorAll('.tab')];
+  const i = tabs.findIndex(t => t.dataset.tab === name);
+  if (i < 0) return;
+  tabs.forEach((t, k) => t.classList.toggle('on', k === i));
+  const bar = body.querySelector('.tabs');
+  if (bar) bar.style.setProperty('--i', i);
+  const old = body.querySelector('#sec');
+  const sec = document.createElement('div');
+  sec.className = 'sec';
+  sec.id = 'sec';
+  setHTML(sec, sectionHTML(name));
+  if (old) old.replaceWith(sec); else body.appendChild(sec);
+  wireSection(name);
 }
 
 function settings() {
-build(); reveal(); buttons(false);
-settingsOpen = true;
-draft = { ...cfg };
-setHTML(body,       <div class="set">
-        <div class="tabs" style="--i:0">
-          ${TABS.map(([id, label], i) =><button class="tab${i === 0 ? ' on' : ''}" data-tab="${id}">${label}</button>).join('')}
-        </div>
-        <div class="sec" id="sec"></div>
-        <div class="row">
-          <button class="btn go" id="save">${icon('check')} Save</button>
-          <button class="btn ghost" id="back">Back</button>
-        </div>
-      </div>);
-
-setHTML(body.querySelector('#sec'), sectionHTML('main'));
-wireSection('main');
-body.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
-
-body.querySelector('#back').onclick = () => { settingsOpen = false; steps.length ? render() : welcome(); };
-body.querySelector('#save').onclick = () => {
-  cfg = { ...cfg, ...draft, model: MODEL };
-  settingsOpen = false;
-  cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
-  cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
-  cfg.apiKey = (cfg.apiKey || '').trim();
-  store.write(cfg);
+  build(); reveal(); buttons(false);
+  settingsOpen = true;
   draft = { ...cfg };
-  applyTheme();
-  toast('Saved');
-  setTimeout(() => { steps.length ? render() : welcome(); }, 260);
-};
+  setHTML(body, `
+    <div class="set">
+      <div class="tabs" style="--i:0">
+        ${TABS.map(([id, label], i) => `<button class="tab${i === 0 ? ' on' : ''}" data-tab="${id}">${label}</button>`).join('')}
+      </div>
+      <div class="sec" id="sec"></div>
+      <div class="row">
+        <button class="btn go" id="save">${icon('check')} Save</button>
+        <button class="btn ghost" id="back">Back</button>
+      </div>
+    </div>`);
 
+  setHTML(body.querySelector('#sec'), sectionHTML('main'));
+  wireSection('main');
+  body.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
+
+  body.querySelector('#back').onclick = () => { settingsOpen = false; steps.length ? render() : welcome(); };
+  body.querySelector('#save').onclick = () => {
+    cfg = { ...cfg, ...draft, model: MODEL };
+    settingsOpen = false;
+    cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
+    cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
+    cfg.apiKey = (cfg.apiKey || '').trim();
+    store.write(cfg);
+    draft = { ...cfg };
+    applyTheme();
+    toast('Saved');
+    setTimeout(() => { steps.length ? render() : welcome(); }, 260);
+  };
 }
 
 /* ═══════════════════════ model ═══════════════════════ */
@@ -2562,33 +2540,33 @@ const FORMATS = ['bold', 'italic', 'underline', 'highlight', 'selectAll', 'headi
 const NO_ELEMENT = [...FORMATS, 'note', 'scroll', 'wait'];
 
 const SCHEMA = {
-type: 'OBJECT',
-properties: {
-summary: { type: 'STRING' },
-pageType: { type: 'STRING' },
-steps: {
-type: 'ARRAY',
-items: {
-type: 'OBJECT',
-properties: {
-action: {
-type: 'STRING',
-enum: ['type', 'insert', 'fill', 'select', 'choose', 'check', 'click', 'answer',
-'advance', 'drag', 'scroll', 'wait', 'note', 'replace', ...FORMATS]
-},
-id: { type: 'STRING' },
-target: { type: 'STRING' },
-value: { type: 'STRING' },
-label: { type: 'STRING' },
-why: { type: 'STRING' },
-blank: { type: 'BOOLEAN' }
-},
-required: ['action', 'why']
-}
-},
-cautions: { type: 'ARRAY', items: { type: 'STRING' } }
-},
-required: ['summary', 'steps']
+  type: 'OBJECT',
+  properties: {
+    summary: { type: 'STRING' },
+    pageType: { type: 'STRING' },
+    steps: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          action: {
+            type: 'STRING',
+            enum: ['type', 'insert', 'fill', 'select', 'choose', 'check', 'click', 'answer',
+              'advance', 'drag', 'scroll', 'wait', 'note', 'replace', ...FORMATS]
+          },
+          id: { type: 'STRING' },
+          target: { type: 'STRING' },
+          value: { type: 'STRING' },
+          label: { type: 'STRING' },
+          why: { type: 'STRING' },
+          blank: { type: 'BOOLEAN' }
+        },
+        required: ['action', 'why']
+      }
+    },
+    cautions: { type: 'ARRAY', items: { type: 'STRING' } }
+  },
+  required: ['summary', 'steps']
 };
 
 const SYSTEM = `You are Page Pilot, a browser copilot that fills, edits and drives pages for the user.
@@ -2713,7 +2691,7 @@ The document body is control [1]; its full text is in the snapshot. Read it befo
 
 Insert steps need NO id. One insert step per answer block, in document order, with the answers written out in full and numbered.
 
-Put "\n" in the value where a line break belongs, and end the value with "\n" when another block follows.
+Put "\\n" in the value where a line break belongs, and end the value with "\\n" when another block follows.
 
 Set "label" on every insert step to the heading it answers.
 
@@ -2740,259 +2718,257 @@ const MIN_GAP = 550;
 let lastRequestAt = 0;
 
 async function paceGate() {
-const wait = MIN_GAP - (Date.now() - lastRequestAt);
-if (wait > 0) await sleep(wait);
-lastRequestAt = Date.now();
+  const wait = MIN_GAP - (Date.now() - lastRequestAt);
+  if (wait > 0) await sleep(wait);
+  lastRequestAt = Date.now();
 }
 
 function modelChain() {
-return [...new Set([MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+  return [...new Set([MODEL, ...FALLBACK_MODELS].filter(Boolean))];
 }
 
 function apiError(message, status, headers) {
-const e = new Error(message);
-e.status = status;
-e.retryable = RETRYABLE_STATUS.has(status);
-e.modelMissing = status === 404;
-e.fatal = [400, 401, 403].includes(status);
-e.retryAfter = Math.min(30000, (Number(headers?.get?.('retry-after')) || 0) * 1000);
-return e;
+  const e = new Error(message);
+  e.status = status;
+  e.retryable = RETRYABLE_STATUS.has(status);
+  e.modelMissing = status === 404;
+  e.fatal = [400, 401, 403].includes(status);
+  e.retryAfter = Math.min(30000, (Number(headers?.get?.('retry-after')) || 0) * 1000);
+  return e;
 }
 
 async function requestOnce(model, parts, timeoutMs) {
-const ctl = new AbortController();
-activeAborts.add(ctl);
-const timer = setTimeout(() => { try { ctl.abort(); } catch {} }, timeoutMs);
+  const ctl = new AbortController();
+  activeAborts.add(ctl);
+  const timer = setTimeout(() => { try { ctl.abort(); } catch {} }, timeoutMs);
 
-try {
-const res = await fetch(
-https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)},
-{
-method: 'POST',
-headers: { 'Content-Type': 'application/json' },
-signal: ctl.signal,
-body: JSON.stringify({
-systemInstruction: { parts: [{ text: SYSTEM }] },
-contents: [{ role: 'user', parts }],
-generationConfig: {
-temperature: 0.1, maxOutputTokens: 8192,
-responseMimeType: 'application/json', responseSchema: SCHEMA
-}
-})
-}
-);
-
-if (!res.ok) {
-  const text = (await res.text()).slice(0, 300);
-  let detail = '';
   try {
-    const j = JSON.parse(text);
-    detail = j?.error?.message || '';
-    if (j?.error?.status) detail = `${j.error.status}: ${detail}`;
-  } catch { detail = text; }
-  throw apiError(`${res.status} ${detail || 'request failed'}`.trim(), res.status, res.headers);
-}
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ctl.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.1, maxOutputTokens: 8192,
+            responseMimeType: 'application/json', responseSchema: SCHEMA
+          }
+        })
+      }
+    );
 
-const data = await res.json();
-const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
-if (!raw) throw new Error('Model returned nothing.');
-return JSON.parse(raw.replace(/^```json\s*$/, '').trim());
+    if (!res.ok) {
+      const text = (await res.text()).slice(0, 300);
+      let detail = '';
+      try {
+        const j = JSON.parse(text);
+        detail = j?.error?.message || '';
+        if (j?.error?.status) detail = `${j.error.status}: ${detail}`;
+      } catch { detail = text; }
+      throw apiError(`${res.status} ${detail || 'request failed'}`.trim(), res.status, res.headers);
+    }
 
-} catch (e) {
-if (e?.name === 'AbortError') {
-if (cancelled) throw new Error('Cancelled.');
-const err = new Error('Request timed out.');
-err.retryable = true;
-throw err;
-}
-throw e;
-} finally {
-clearTimeout(timer);
-activeAborts.delete(ctl);
-}
+    const data = await res.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
+    if (!raw) throw new Error('Model returned nothing.');
+    return JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim());
+  } catch (e) {
+    if (e?.name === 'AbortError') {
+      if (cancelled) throw new Error('Cancelled.');
+      const err = new Error('Request timed out.');
+      err.retryable = true;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    activeAborts.delete(ctl);
+  }
 }
 
 async function callModel(userText, images = []) {
-const parts = [];
-images.forEach((im, i) => {
-if (!im) return;
-parts.push({ text: IMAGE ${i + 1} — ${im.alt || 'attached image'} });
-if (im.data && im.mime) parts.push({ inlineData: { mimeType: im.mime, data: im.data } });
-});
-parts.push({ text: userText });
+  const parts = [];
+  images.forEach((im, i) => {
+    if (!im) return;
+    parts.push({ text: `IMAGE ${i + 1} — ${im.alt || 'attached image'}` });
+    if (im.data && im.mime) parts.push({ inlineData: { mimeType: im.mime, data: im.data } });
+  });
+  parts.push({ text: userText });
 
-const chain = modelChain();
-const budgetEnd = Date.now() + 180000;
-let lastErr = null;
+  const chain = modelChain();
+  const budgetEnd = Date.now() + 180000;
+  let lastErr = null;
 
-for (let mi = 0; mi < chain.length; mi++) {
-const model = chain[mi];
+  for (let mi = 0; mi < chain.length; mi++) {
+    const model = chain[mi];
 
-for (let attempt = 0; attempt < 4; attempt++) {
-  if (cancelled) throw new Error('Cancelled.');
-  if (Date.now() > budgetEnd) {
-    throw lastErr || new Error('The service stayed busy for three minutes — try again shortly.');
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (cancelled) throw new Error('Cancelled.');
+      if (Date.now() > budgetEnd) {
+        throw lastErr || new Error('The service stayed busy for three minutes — try again shortly.');
+      }
+
+      await paceGate();
+      if (attempt > 0 || mi > 0) setBusy(true);
+
+      try {
+        return await requestOnce(model, parts, 60000);
+      } catch (e) {
+        lastErr = e;
+        if (e.modelMissing) break;
+        if (e.fatal || !e.retryable) throw e;
+
+        const wait = Math.min(20000, e.retryAfter || (900 * 2 ** attempt + Math.random() * 500));
+        const why = e.status === 429 ? 'Rate limited'
+          : e.status === 503 || e.status === 500 ? 'Service busy'
+          : 'Network hiccup';
+        setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
+        await sleep(wait);
+      }
+    }
+
+    if (mi + 1 < chain.length) setStatus(`Switching to ${chain[mi + 1]}…`);
   }
 
-  await paceGate();
-  if (attempt > 0 || mi > 0) setBusy(true);
-
-  try {
-    return await requestOnce(model, parts, 60000);
-  } catch (e) {
-    lastErr = e;
-    if (e.modelMissing) break;
-    if (e.fatal || !e.retryable) throw e;
-
-    const wait = Math.min(20000, e.retryAfter || (900 * 2 ** attempt + Math.random() * 500));
-    const why = e.status === 429 ? 'Rate limited'
-      : e.status === 503 || e.status === 500 ? 'Service busy'
-      : 'Network hiccup';
-    setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
-    await sleep(wait);
-  }
-}
-
-if (mi + 1 < chain.length) setStatus(`Switching to ${chain[mi + 1]}…`);
-
-}
-
-throw lastErr || new Error('Model unavailable.');
+  throw lastErr || new Error('Model unavailable.');
 }
 
 function ctxFor(snap, goal) {
-const lines = [
-Adapter: ${adapter.label} (${adapter.note}),
-URL: ${location.href}, Title: ${document.title},
-Goal: ${goal}
-];
-if (snap.graded) lines.push('Graded response view: YES — answers="…" lines are the official key. Copy them exactly.');
-lines.push(snap.text ? Page text: ${snap.text.length} chars : 'Page text: unavailable');
-if (snap.images?.length) {
-lines.push(Attached images (in order): ${snap.images.map((im, i) => IMAGE ${i + 1} = ${im.alt || 'unlabelled'}).join(' ; ')});
-}
-lines.push('', 'Controls:', snap.controls.length ? snap.controls.join('\n') : '(none found)');
-if (snap.text) lines.push('', Page text:\n${snap.text});
-return lines.join('\n');
+  const lines = [
+    `Adapter: ${adapter.label} (${adapter.note})`,
+    `URL: ${location.href}, Title: ${document.title}`,
+    `Goal: ${goal}`
+  ];
+  if (snap.graded) lines.push('Graded response view: YES — answers="…" lines are the official key. Copy them exactly.');
+  lines.push(snap.text ? `Page text: ${snap.text.length} chars` : 'Page text: unavailable');
+  if (snap.images?.length) {
+    lines.push(`Attached images (in order): ${snap.images.map((im, i) => `IMAGE ${i + 1} = ${im.alt || 'unlabelled'}`).join(' ; ')}`);
+  }
+  lines.push('', 'Controls:', snap.controls.length ? snap.controls.join('\n') : '(none found)');
+  if (snap.text) lines.push('', `Page text:\n${snap.text}`);
+  return lines.join('\n');
 }
 
 async function scanAll() {
-const snap = adapter.scan();
+  const snap = adapter.scan();
 
-let rawText = snap.text || '';
-if (adapter.deepText) {
-try {
-const deep = await adapter.deepText();
-if (deep) rawText = deep;
-} catch {}
-}
-docLen = rawText.length;
-if (cfg.includeText) {
-snap.text = rawText
-? cut(rawText.replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000))
-: (adapter.id === 'docs' ? '(the document could not be read — it is not necessarily empty)' : '');
-} else {
-snap.text = '';
-}
+  let rawText = snap.text || '';
+  if (adapter.deepText) {
+    try {
+      const deep = await adapter.deepText();
+      if (deep) rawText = deep;
+    } catch {}
+  }
+  docLen = rawText.length;
+  if (cfg.includeText) {
+    snap.text = rawText
+      ? cut(rawText.replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 20000))
+      : (adapter.id === 'docs' ? '(the document could not be read — it is not necessarily empty)' : '');
+  } else {
+    snap.text = '';
+  }
 
-if (adapter.images) {
-try { snap.images = await adapter.images(document); } catch { snap.images = []; }
-}
-lastImages = snap.images || [];
-sig = snap.sig || '';
-return snap;
+  if (adapter.images) {
+    try { snap.images = await adapter.images(document); } catch { snap.images = []; }
+  }
+  lastImages = snap.images || [];
+  sig = snap.sig || '';
+  return snap;
 }
 
 function refreshIds() {
-try { adapter.scan(); } catch {}
+  try { adapter.scan(); } catch {}
 }
 
 async function waitForNextQuestion(prevSig, ms) {
-const end = performance.now() + ms;
-let last = '', lastAt = 0;
+  const end = performance.now() + ms;
+  let last = '', lastAt = 0;
 
-while (performance.now() < end) {
-if (cancelled) return false;
-await sleep(200);
-let s = null;
-try { s = adapter.scan(); } catch {}
-const fresh = s && s.hasQuestion && s.sig && s.sig !== prevSig && s.controls.length >= 2;
-if (fresh) {
-if (s.sig === last && performance.now() - lastAt > 360) return true;
-if (s.sig !== last) { last = s.sig; lastAt = performance.now(); }
-} else {
-last = '';
-}
-}
-return false;
+  while (performance.now() < end) {
+    if (cancelled) return false;
+    await sleep(200);
+    let s = null;
+    try { s = adapter.scan(); } catch {}
+    const fresh = s && s.hasQuestion && s.sig && s.sig !== prevSig && s.controls.length >= 2;
+    if (fresh) {
+      if (s.sig === last && performance.now() - lastAt > 360) return true;
+      if (s.sig !== last) { last = s.sig; lastAt = performance.now(); }
+    } else {
+      last = '';
+    }
+  }
+  return false;
 }
 
 async function nudge() {
-const t = [...document.querySelectorAll('button, [role=button], [tabindex]')]
-.filter(b => visible(b) && !host?.contains(b))
-.find(b => ADVANCE_RE.test((b.innerText || '').trim()) || ADVANCE_RE.test((b.getAttribute('aria-label') || '').trim()));
-if (!t) return false;
-await tap(t);
-return true;
+  const t = [...document.querySelectorAll('button, [role=button], [tabindex]')]
+    .filter(b => visible(b) && !host?.contains(b))
+    .find(b => ADVANCE_RE.test((b.innerText || '').trim()) || ADVANCE_RE.test((b.getAttribute('aria-label') || '').trim()));
+  if (!t) return false;
+  await tap(t);
+  return true;
 }
 
 function showError(e) {
-const msg = e?.message || String(e);
-const busy503 = /503|429|UNAVAILABLE|busy|timed out|Rate limited/i.test(msg);
-if (panel && panel.style.display !== 'none') {
-setHTML(body, <div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
+  const msg = e?.message || String(e);
+  const busy503 = /503|429|UNAVAILABLE|busy|timed out|Rate limited/i.test(msg);
+  if (panel && panel.style.display !== 'none') {
+    setHTML(body, `<div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
       <div class="hint" style="margin-top:10px">${busy503
         ? 'It already retried and switched models. Give it a minute, then try again.'
         : 'Check the API key and that it is allowed from a browser.'}</div>
-      <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>);
-body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
-}
-showAuto();
-hideAuto(5000);
+      <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>`);
+    body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
+  }
+  showAuto();
+  hideAuto(5000);
 }
 
 const SUBMIT_RE = /^(submit|send|turn in|hand in|submit form|submit quiz|turn it in)$/i;
 const CONFIRM_RE = /^(submit anyway|submit|yes|ok|continue|turn in|turn it in|hand in|done|got it)$/i;
 
 function isSubmitStep(s) {
-if (!adapter.blocks) return false;
-if (s.action === 'advance') return true;
-if (s.action !== 'click') return false;
-const el = idMap.get(String(s.id));
-if (!el) return false;
-const t = ((el.innerText || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
-return SUBMIT_RE.test(t);
+  if (!adapter.blocks) return false;
+  if (s.action === 'advance') return true;
+  if (s.action !== 'click') return false;
+  const el = idMap.get(String(s.id));
+  if (!el) return false;
+  const t = ((el.innerText || '') + ' ' + (el.value || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
+  return SUBMIT_RE.test(t);
 }
 
 function sanitizeSteps() {
-if (adapter.id === 'docs') reconcileDocBlanks();
-else reconcileLabels();
+  if (adapter.id === 'docs') reconcileDocBlanks();
+  else reconcileLabels();
 
-const seen = new Set();
-steps = steps.filter(s => {
-if (s.action !== 'check' && s.action !== 'answer') return true;
-const k = s.action + ':' + String(s.id);
-if (seen.has(k)) return false;
-seen.add(k);
-return true;
-});
+  const seen = new Set();
+  steps = steps.filter(s => {
+    if (s.action !== 'check' && s.action !== 'answer') return true;
+    const k = s.action + ':' + String(s.id);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 
-if (!adapter.blocks || adapter.keepSubmit) return;
-steps = steps.filter(s => !isSubmitStep(s));
+  if (!adapter.blocks || adapter.keepSubmit) return;
+  steps = steps.filter(s => !isSubmitStep(s));
 }
 
 const GOALS = {
-quiz: 'Answer the current question correctly.',
-forms: 'Answer every question on this page correctly. Use any printed answer key first, then the diagram images, then your own reasoning. Multi questions get every correct option and nothing else.',
-docs: 'Read the document and fill it in. Every ____ gap is replaced in place with its answer; questions that are not gaps get their answers inserted at the end.',
-web: 'Inspect this page and propose the most useful next actions, such as filling the form with real answers.'
+  quiz: 'Answer the current question correctly.',
+  forms: 'Answer every question on this page correctly. Use any printed answer key first, then the diagram images, then your own reasoning. Multi questions get every correct option and nothing else.',
+  docs: 'Read the document and fill it in. Every ____ gap is replaced in place with its answer; questions that are not gaps get their answers inserted at the end.',
+  web: 'Inspect this page and propose the most useful next actions, such as filling the form with real answers.'
 };
 
 function goalFor() {
-if (adapter.auto) return GOALS.quiz;
-if (adapter.blocks) return GOALS.forms;
-if (adapter.id === 'docs') return GOALS.docs;
-return GOALS.web;
+  if (adapter.auto) return GOALS.quiz;
+  if (adapter.blocks) return GOALS.forms;
+  if (adapter.id === 'docs') return GOALS.docs;
+  return GOALS.web;
 }
 
 const REVIEW = (ctx, p) => `${ctx}
@@ -3022,485 +2998,479 @@ No filler text answers.
 Return the corrected full plan, keeping every valid step.`;
 
 async function ask(prompt) {
-if (busy || running) return;
-if (!cfg.apiKey) return settings();
+  if (busy || running) return;
+  if (!cfg.apiKey) return settings();
 
-setBusy(true); cancelled = false; clearMarks(); clearTint(); buttons(false);
-adapter = pickAdapter();
-setHTML(body, loading(adapter.id === 'docs' ? 'Reading the whole document…' : 'Reading the page…'));
+  setBusy(true); cancelled = false; clearMarks(); clearTint(); buttons(false);
+  adapter = pickAdapter();
+  setHTML(body, loading(adapter.id === 'docs' ? 'Reading the whole document…' : 'Reading the page…'));
 
-try {
-const snap = await scanAll();
-const ctx = ctxFor(snap, prompt || goalFor());
+  try {
+    const snap = await scanAll();
+    const ctx = ctxFor(snap, prompt || goalFor());
 
-let p = await callModel(ctx, snap.images);
-if (cfg.review && !adapter.auto) {
-  setHTML(body, loading('Double-checking every answer…'));
-  try { p = await callModel(REVIEW(ctx, p), snap.images); }
-  catch (e) { if (cancelled) throw e; }
-}
-plan = p;
-steps = (p.steps || []).filter(s => s && s.action);
-sanitizeSteps();
+    let p = await callModel(ctx, snap.images);
+    if (cfg.review && !adapter.auto) {
+      setHTML(body, loading('Double-checking every answer…'));
+      try { p = await callModel(REVIEW(ctx, p), snap.images); }
+      catch (e) { if (cancelled) throw e; }
+    }
+    plan = p;
+    steps = (p.steps || []).filter(s => s && s.action);
+    sanitizeSteps();
 
-if (adapter.blocks) {
-  setHTML(body, loading('Checking every question is covered…'));
-  try { await topUp(ctx); } catch (e) { if (cancelled) throw e; }
-}
+    if (adapter.blocks) {
+      setHTML(body, loading('Checking every question is covered…'));
+      try { await topUp(ctx); } catch (e) { if (cancelled) throw e; }
+    }
 
-checks = preflight();
-render(); drawMarks(); buttons(true);
-
-} catch (e) {
-showError(e);
-} finally {
-setBusy(false);
-}
+    checks = preflight();
+    render(); drawMarks(); buttons(true);
+  } catch (e) {
+    showError(e);
+  } finally {
+    setBusy(false);
+  }
 }
 
 /* ═══════════════════════ auto run (Ctrl+Alt+-) ═══════════════════════ */
 async function autoRun() {
-const now = Date.now();
-if (now - lastAutoPress < 380) return;
-lastAutoPress = now;
+  const now = Date.now();
+  if (now - lastAutoPress < 380) return;
+  lastAutoPress = now;
 
-build();
-if (!cfg.apiKey) {
-showAuto();
-if (autoPill) autoPill.title = 'API key required — press Ctrl+Alt+P to open settings';
-hideAuto(2200);
-console.warn('[Page Pilot] Add your API key with Ctrl+Alt+P before using background auto-run.');
-return;
-}
-
-if (running) {
-cancelled = true;
-abortAll();
-await sleep(45);
-}
-
-const id = ++runSeq;
-adapter = pickAdapter();
-running = true; cancelled = false;
-clearMarks(); clearTint();
-steps = []; checks = []; plan = null;
-
-const panelWasVisible = !!(panel && panel.style.display !== 'none');
-const deadline = performance.now() + 30 * 60 * 1000;
-let ok = 0, failed = 0, blanks = 0, round = 0, halted = '';
-
-try {
-showAuto();
-const snap = await scanAll();
-if (id !== runSeq) return;
-
-let p = await callModel(ctxFor(snap, goalFor()), snap.images);
-if (id !== runSeq) return;
-
-if (cfg.review && !adapter.auto) {
-  try { p = await callModel(REVIEW(ctxFor(snap, goalFor()), p), snap.images); }
-  catch (e) { if (cancelled) throw e; }
-  if (id !== runSeq) return;
-}
-
-plan = p;
-steps = (p.steps || []).filter(s => s && s.action);
-sanitizeSteps();
-if (adapter.blocks) { try { await topUp(ctxFor(snap, goalFor())); } catch {} }
-if (id !== runSeq) return;
-checks = preflight();
-
-const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
-const auto = !!adapter.auto && cfg.autoRounds;
-const done = new Set();
-
-if (silentPreview) {
-  refreshIds();
-  tintAnswers();
-  halted = 'Silent mode is on: answers were prepared for review and nothing was entered into the form.';
-} else if (auto) {
-  while (!cancelled && id === runSeq && round < 200 && performance.now() < deadline) {
-    round++;
-    const r = await executePlan(done);
-    ok += r.ok; failed += r.failed; blanks += r.blanks;
-    if (cancelled || id !== runSeq) break;
-
-    let moved = false;
-    try {
-      moved = await waitForNextQuestion(sig, 3500);
-      if (!moved && !cancelled && id === runSeq) {
-        const pushed = await nudge();
-        if (pushed) moved = await waitForNextQuestion(sig, 10000);
-      }
-    } catch {}
-
-    if (!moved || cancelled || id !== runSeq) {
-      if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
-      break;
-    }
-
-    done.clear();
-    try {
-      const next = await scanAll();
-      if (id !== runSeq) return;
-      const ctx2 = ctxFor(next, 'Answer the new question. Pick the correct option.');
-      let p2 = null;
-      for (let attempt = 0; attempt < 3 && !p2 && !cancelled && id === runSeq; attempt++) {
-        try { p2 = await callModel(ctx2, next.images); } catch { await sleep(500); }
-      }
-      if (!p2) { halted = 'The model did not answer the next question.'; break; }
-      steps = (p2.steps || []).filter(s => s && s.action);
-      if (!steps.length) {
-        const again = await waitForNextQuestion(sig, 5000);
-        if (again) round--;
-        else { halted = 'The next question had nothing to answer.'; break; }
-      } else {
-        sanitizeSteps();
-        checks = preflight();
-        render(); drawMarks();
-      }
-    } catch (e) {
-      halted = e?.message || 'Something went wrong on the next question.';
-      break;
-    }
-    await sleep(220);
+  build();
+  if (!cfg.apiKey) {
+    showAuto();
+    if (autoPill) autoPill.title = 'API key required — press Ctrl+Alt+P to open settings';
+    hideAuto(2200);
+    console.warn('[Page Pilot] Add your API key with Ctrl+Alt+P before using background auto-run.');
+    return;
   }
-} else if (!silentPreview) {
-  for (let pass = 0; pass < 4 && !cancelled && id === runSeq && performance.now() < deadline; pass++) {
-    const r = await executePlan(done);
-    ok += r.ok; failed += r.failed; blanks += r.blanks;
-    if (!adapter.blocks || cancelled || id !== runSeq) break;
 
-    refreshIds();
-    const left = uncovered();
-    const blanked = steps.filter(s => s.blank && s.id);
-    if (!left.length && !blanked.length) break;
+  if (running) {
+    cancelled = true;
+    abortAll();
+    await sleep(45);
+  }
 
-    if (left.length) { try { await topUp(ctxFor(snap, 'Answer the remaining questions.')); } catch {} }
-    if (blanked.length) {
-      try {
-        const listing = blanked.map(s => `${s.id} — ${s.label || ''}`).join('\n');
-        const q = await callModel(`${ctxFor(snap, 'These questions were left blank. Answer them.')}
+  const id = ++runSeq;
+  adapter = pickAdapter();
+  running = true; cancelled = false;
+  clearMarks(); clearTint();
+  steps = []; checks = []; plan = null;
+
+  const panelWasVisible = !!(panel && panel.style.display !== 'none');
+  const deadline = performance.now() + 30 * 60 * 1000;
+  let ok = 0, failed = 0, blanks = 0, round = 0, halted = '';
+
+  try {
+    showAuto();
+    const snap = await scanAll();
+    if (id !== runSeq) return;
+
+    let p = await callModel(ctxFor(snap, goalFor()), snap.images);
+    if (id !== runSeq) return;
+
+    if (cfg.review && !adapter.auto) {
+      try { p = await callModel(REVIEW(ctxFor(snap, goalFor()), p), snap.images); }
+      catch (e) { if (cancelled) throw e; }
+      if (id !== runSeq) return;
+    }
+
+    plan = p;
+    steps = (p.steps || []).filter(s => s && s.action);
+    sanitizeSteps();
+    if (adapter.blocks) { try { await topUp(ctxFor(snap, goalFor())); } catch {} }
+    if (id !== runSeq) return;
+    checks = preflight();
+
+    const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
+    const auto = !!adapter.auto && cfg.autoRounds;
+    const done = new Set();
+
+    if (silentPreview) {
+      refreshIds();
+      tintAnswers();
+      halted = 'Silent mode is on: answers were prepared for review and nothing was entered into the form.';
+    } else if (auto) {
+      while (!cancelled && id === runSeq && round < 200 && performance.now() < deadline) {
+        round++;
+        const r = await executePlan(done);
+        ok += r.ok; failed += r.failed; blanks += r.blanks;
+        if (cancelled || id !== runSeq) break;
+
+        let moved = false;
+        try {
+          moved = await waitForNextQuestion(sig, 3500);
+          if (!moved && !cancelled && id === runSeq) {
+            const pushed = await nudge();
+            if (pushed) moved = await waitForNextQuestion(sig, 10000);
+          }
+        } catch {}
+
+        if (!moved || cancelled || id !== runSeq) {
+          if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
+          break;
+        }
+
+        done.clear();
+        try {
+          const next = await scanAll();
+          if (id !== runSeq) return;
+          const ctx2 = ctxFor(next, 'Answer the new question. Pick the correct option.');
+          let p2 = null;
+          for (let attempt = 0; attempt < 3 && !p2 && !cancelled && id === runSeq; attempt++) {
+            try { p2 = await callModel(ctx2, next.images); } catch { await sleep(500); }
+          }
+          if (!p2) { halted = 'The model did not answer the next question.'; break; }
+          steps = (p2.steps || []).filter(s => s && s.action);
+          if (!steps.length) {
+            const again = await waitForNextQuestion(sig, 5000);
+            if (again) round--;
+            else { halted = 'The next question had nothing to answer.'; break; }
+          } else {
+            sanitizeSteps();
+            checks = preflight();
+            render(); drawMarks();
+          }
+        } catch (e) {
+          halted = e?.message || 'Something went wrong on the next question.';
+          break;
+        }
+        await sleep(220);
+      }
+    } else if (!silentPreview) {
+      for (let pass = 0; pass < 4 && !cancelled && id === runSeq && performance.now() < deadline; pass++) {
+        const r = await executePlan(done);
+        ok += r.ok; failed += r.failed; blanks += r.blanks;
+        if (!adapter.blocks || cancelled || id !== runSeq) break;
+
+        refreshIds();
+        const left = uncovered();
+        const blanked = steps.filter(s => s.blank && s.id);
+        if (!left.length && !blanked.length) break;
+
+        if (left.length) { try { await topUp(ctxFor(snap, 'Answer the remaining questions.')); } catch {} }
+        if (blanked.length) {
+          try {
+            const listing = blanked.map(s => `${s.id} — ${s.label || ''}`).join('\n');
+            const q = await callModel(`${ctxFor(snap, 'These questions were left blank. Answer them.')}
 
 Left blank:
 ${listing}
 
 Give a real answer for each using its question wording, option text and diagram. Return ONLY steps for these ids with blank:false.`, lastImages);
-const byId = new Map(blanked.map(s => [String(s.id), s]));
-for (const ns of q.steps || []) {
-const hit = byId.get(String(ns.id));
-if (hit && ns.value) {
-hit.value = ns.value;
-hit.blank = false;
-}
-}
-} catch {}
-}
-checks = preflight();
-}
-}
+            const byId = new Map(blanked.map(s => [String(s.id), s]));
+            for (const ns of q.steps || []) {
+              const hit = byId.get(String(ns.id));
+              if (hit && ns.value) {
+                hit.value = ns.value;
+                hit.blank = false;
+              }
+            }
+          } catch {}
+        }
+        checks = preflight();
+      }
+    }
 
-  if (id !== runSeq) return;
+    if (id !== runSeq) return;
 
-  if (adapter.id === 'forms' && !cfg.silentAnswers) { try { await enforceMulti(); } catch {} }
+    if (adapter.id === 'forms' && !cfg.silentAnswers) { try { await enforceMulti(); } catch {} }
 
-  if (cfg.silentAnswers && hasRunOptions()) {
-    refreshIds();
-    if (adapter.id === 'docs') tintDocAnswers();
-    else tintAnswers();
+    if (cfg.silentAnswers && hasRunOptions()) {
+      refreshIds();
+      if (adapter.id === 'docs') tintDocAnswers();
+      else tintAnswers();
+    }
+
+    const cov = answered();
+    const left = cov ? cov.left : 0;
+    showAuto();
+    if (!left && !halted) hideAuto(1200);
+    else hideAuto(4000);
+  } catch (e) {
+    if (id !== runSeq) return;
+    if (!cancelled) showError(e);
+    else hideAuto(600);
+  } finally {
+    if (id === runSeq) {
+      running = false;
+      if (panelWasVisible && panel && panel.style.display !== 'none') { render(); drawMarks(); }
+    }
   }
-
-  const cov = answered();
-  const left = cov ? cov.left : 0;
-  showAuto();
-  if (!left && !halted) hideAuto(1200);
-  else hideAuto(4000);
-} catch (e) {
-  if (id !== runSeq) return;
-  if (!cancelled) showError(e);
-  else hideAuto(600);
-} finally {
-  if (id === runSeq) {
-    running = false;
-    if (panelWasVisible && panel && panel.style.display !== 'none') { render(); drawMarks(); }
-  }
-}
-
 }
 
 /* ═══════════════════════ multi-select reconcile ═══════════════════════ */
 async function enforceMulti() {
-for (const b of document.querySelectorAll(Q_BLOCK)) {
-const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
-if (boxes.length < 2) continue;
-const key = answerKey(b).map(norm).filter(Boolean);
-if (!key.length) continue;
+  for (const b of document.querySelectorAll(Q_BLOCK)) {
+    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
+    if (boxes.length < 2) continue;
+    const key = answerKey(b).map(norm).filter(Boolean);
+    if (!key.length) continue;
 
-  const map = choiceControls(b);
-  if (!map.size) continue;
+    const map = choiceControls(b);
+    if (!map.size) continue;
 
-  const desired = new Set();
-  for (const k of key) {
-    let hit = null;
-    for (const [text, el] of map) if (text === k) { hit = el; break; }
-    if (!hit) for (const [text, el] of map) if (text.includes(k) || k.includes(text)) { hit = el; break; }
-    if (hit) desired.add(hit);
+    const desired = new Set();
+    for (const k of key) {
+      let hit = null;
+      for (const [text, el] of map) if (text === k) { hit = el; break; }
+      if (!hit) for (const [text, el] of map) if (text.includes(k) || k.includes(text)) { hit = el; break; }
+      if (hit) desired.add(hit);
+    }
+    if (!desired.size) continue;
+
+    for (const el of map.values()) {
+      if (cancelled) return;
+      const should = desired.has(el);
+      if (isOn(el) === should) continue;
+      await setChecked(el, should);
+      await sleep(45);
+    }
   }
-  if (!desired.size) continue;
-
-  for (const el of map.values()) {
-    if (cancelled) return;
-    const should = desired.has(el);
-    if (isOn(el) === should) continue;
-    await setChecked(el, should);
-    await sleep(45);
-  }
-}
-
 }
 
 /* ═══════════════════════ preflight ═══════════════════════ */
 function preflight() {
-return steps.map(s => {
-if (FORMATS.includes(s.action)) {
-if (s.action === 'heading' && !s.value) return { ok: false, reason: 'no style named' };
-return adapter.format ? { ok: true } : { ok: false, reason: 'not supported here' };
-}
-if (s.action === 'replace') {
-if (!s.value) return { ok: false, reason: 'no words for the gap' };
-if (!adapter.replace) return { ok: false, reason: 'gaps not supported here' };
-if (adapter.id === 'docs') {
-if (!editable()) return { ok: false, reason: 'document is read-only — click into it' };
-return { ok: true };
-}
-const g = idMap.get(String(s.id));
-if (!g || !g.isConnected) return { ok: false, reason: 'control not on page' };
-if (!visible(g)) return { ok: false, reason: 'control is hidden' };
-return { ok: true };
-}
-if (NO_ELEMENT.includes(s.action)) return { ok: true };
-
-  const el = idMap.get(String(s.id));
-  const idless = isIdless(s);
-
-  if (!idless) {
-    if (!el || !el.isConnected) return { ok: false, reason: 'control not on page' };
-    if (!visible(el)) return { ok: false, reason: 'control is hidden' };
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'control is disabled' };
-    if (s.action === 'drag') {
-      const dst = idMap.get(String(s.target));
-      if (!dst || !dst.isConnected) return { ok: false, reason: 'drop target missing' };
-      if (!visible(dst)) return { ok: false, reason: 'drop target hidden' };
+  return steps.map(s => {
+    if (FORMATS.includes(s.action)) {
+      if (s.action === 'heading' && !s.value) return { ok: false, reason: 'no style named' };
+      return adapter.format ? { ok: true } : { ok: false, reason: 'not supported here' };
     }
-    if (s.action === 'select') {
-      const want = norm(s.value);
-      if (![...el.options].some(o => norm(o.text) === want || norm(o.value) === want)) {
-        return { ok: false, reason: `no option "${cut(s.value, 24)}"` };
+    if (s.action === 'replace') {
+      if (!s.value) return { ok: false, reason: 'no words for the gap' };
+      if (!adapter.replace) return { ok: false, reason: 'gaps not supported here' };
+      if (adapter.id === 'docs') {
+        if (!editable()) return { ok: false, reason: 'document is read-only — click into it' };
+        return { ok: true };
       }
-    }
-    if (s.action === 'choose' && !s.value) return { ok: false, reason: 'no option to choose' };
-  }
-
-  if (['type', 'insert', 'fill'].includes(s.action)) {
-    if (s.blank && !s.value) return { ok: true };
-    if (!s.value) return { ok: false, reason: 'no text to write' };
-    if (idless) {
-      if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only — click into it' };
+      const g = idMap.get(String(s.id));
+      if (!g || !g.isConnected) return { ok: false, reason: 'control not on page' };
+      if (!visible(g)) return { ok: false, reason: 'control is hidden' };
       return { ok: true };
     }
-    if (adapter.writable?.(el)) return { ok: true };
-    const writable = el.isContentEditable || ['INPUT', 'TEXTAREA'].includes(el.tagName) || el.getAttribute('role') === 'textbox';
-    if (!writable) return { ok: false, reason: 'not a writable field' };
-    if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only' };
-  }
+    if (NO_ELEMENT.includes(s.action)) return { ok: true };
 
-  return { ok: true };
-});
+    const el = idMap.get(String(s.id));
+    const idless = isIdless(s);
 
+    if (!idless) {
+      if (!el || !el.isConnected) return { ok: false, reason: 'control not on page' };
+      if (!visible(el)) return { ok: false, reason: 'control is hidden' };
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'control is disabled' };
+      if (s.action === 'drag') {
+        const dst = idMap.get(String(s.target));
+        if (!dst || !dst.isConnected) return { ok: false, reason: 'drop target missing' };
+        if (!visible(dst)) return { ok: false, reason: 'drop target hidden' };
+      }
+      if (s.action === 'select') {
+        const want = norm(s.value);
+        if (![...el.options].some(o => norm(o.text) === want || norm(o.value) === want)) {
+          return { ok: false, reason: `no option "${cut(s.value, 24)}"` };
+        }
+      }
+      if (s.action === 'choose' && !s.value) return { ok: false, reason: 'no option to choose' };
+    }
+
+    if (['type', 'insert', 'fill'].includes(s.action)) {
+      if (s.blank && !s.value) return { ok: true };
+      if (!s.value) return { ok: false, reason: 'no text to write' };
+      if (idless) {
+        if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only — click into it' };
+        return { ok: true };
+      }
+      if (adapter.writable?.(el)) return { ok: true };
+      const writable = el.isContentEditable || ['INPUT', 'TEXTAREA'].includes(el.tagName) || el.getAttribute('role') === 'textbox';
+      if (!writable) return { ok: false, reason: 'not a writable field' };
+      if (adapter.id === 'docs' && !editable()) return { ok: false, reason: 'document is read-only' };
+    }
+
+    return { ok: true };
+  });
 }
 
 /* ═══════════════════════ render ═══════════════════════ */
 const ACT_ICON = {
-type: 'type', insert: 'type', replace: 'type', fill: 'type', select: 'chevron', choose: 'chevron',
-check: 'check', click: 'send', answer: 'check', advance: 'arrow', drag: 'grip',
-scroll: 'refresh', wait: 'refresh', note: 'doc',
-bold: 'bold', italic: 'italic', underline: 'underline', highlight: 'marker',
-selectAll: 'select', heading: 'heading'
+  type: 'type', insert: 'type', replace: 'type', fill: 'type', select: 'chevron', choose: 'chevron',
+  check: 'check', click: 'send', answer: 'check', advance: 'arrow', drag: 'grip',
+  scroll: 'refresh', wait: 'refresh', note: 'doc',
+  bold: 'bold', italic: 'italic', underline: 'underline', highlight: 'marker',
+  selectAll: 'select', heading: 'heading'
 };
 
 function stepName(s, el) {
-if (s.label) return s.label;
-if (s.action === 'replace') return gap ${s.id || ''}.trim();
-if (NO_ELEMENT.includes(s.action)) return s.action;
-if (isIdless(s)) return 'document body (caret)';
-if (el) {
-const ot = isChoiceEl(el) ? optionText(el) : '';
-return ot || labelFor(el) || el.getAttribute('placeholder') || el.innerText?.trim().slice(0, 60) || el.tagName.toLowerCase();
-}
-return '—';
+  if (s.label) return s.label;
+  if (s.action === 'replace') return `gap ${s.id || ''}`.trim();
+  if (NO_ELEMENT.includes(s.action)) return s.action;
+  if (isIdless(s)) return 'document body (caret)';
+  if (el) {
+    const ot = isChoiceEl(el) ? optionText(el) : '';
+    return ot || labelFor(el) || el.getAttribute('placeholder') || el.innerText?.trim().slice(0, 60) || el.tagName.toLowerCase();
+  }
+  return '—';
 }
 
 function render() {
-const bad = checks.filter(c => !c.ok).length;
-const blanks = steps.filter(s => s.blank).length;
-const cov = answered();
-const unreadable = adapter.id === 'docs' && !docLen;
-const gaps = adapter.id === 'docs' ? docBlanks().length : 0;
-let html = <div class="meta">
-      <span class="tag live">${icon(adapter.iconName)} ${esc(adapter.label)}</span>
-      <span class="tag">${esc(location.hostname)}</span>
-      ${adapter.id === 'docs' ? <span class="tag ${unreadable ? 'warn' : ''}">${docLen} chars read</span>: ''}
-      ${gaps ?<span class="tag">${icon('type')} ${gaps} gap${gaps === 1 ? '' : 's'}</span>: ''}
-      <span class="tag">${steps.length} step${steps.length === 1 ? '' : 's'}</span>
-      ${adapter.auto ?<span class="tag ok">${icon('play')} auto-advance</span>: ''}
-      ${lastImages.length ?<span class="tag">${icon('doc')} ${lastImages.length} image${lastImages.length === 1 ? '' : 's'}</span>: ''}
-      ${blanks ?<span class="tag warn">${icon('alert')} ${blanks} left blank</span>: ''}
-      ${cov ?<span class="tag ${cov.left ? 'warn' : 'ok'}">${cov.left ? ${cov.total - cov.left}/${cov.total} answered : all ${cov.total} answered}</span>: ''}
-      ${bad ?<span class="tag warn">${icon('alert')} ${bad} to fix</span>:<span class="tag ok">${icon('shield')} verified</span>}
-    </div>;
-if (plan?.summary) html += <p class="summary">${esc(plan.summary)}</p>;
-
-if (unreadable) {
-  html += `<div class="box bad"><b>${icon('alert')} The document text did not come through</b>
-    Click once inside the document, then re-read.</div>
-    <div class="row" style="margin-top:9px"><button class="btn go" id="reread">${icon('refresh')} Re-read document</button></div>`;
-}
-
-if (hasRunOptions() && !running) {
-  html += `<div class="opts">
-    <b>${icon('shield')} Before it runs</b>
-    <label class="chk"><input type="checkbox" id="opt-silent" ${cfg.silentAnswers ? 'checked' : ''}> ${adapter.id === 'docs'
-      ? 'Highlight the answers in the document — grey tint, no chatter'
-      : 'Silent answers — tint the correct ones grey, skip the chatter'}</label>
-    ${adapter.blocks && !adapter.keepSubmit ? `<label class="chk"><input type="checkbox" id="opt-submit" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit when this run is approved${cfg.silentAnswers ? ' (paused while silent)' : ''}</label>` : ''}
+  const bad = checks.filter(c => !c.ok).length;
+  const blanks = steps.filter(s => s.blank).length;
+  const cov = answered();
+  const unreadable = adapter.id === 'docs' && !docLen;
+  const gaps = adapter.id === 'docs' ? docBlanks().length : 0;
+  let html = `<div class="meta">
+    <span class="tag live">${icon(adapter.iconName)} ${esc(adapter.label)}</span>
+    <span class="tag">${esc(location.hostname)}</span>
+    ${adapter.id === 'docs' ? `<span class="tag ${unreadable ? 'warn' : ''}">${docLen} chars read</span>` : ''}
+    ${gaps ? `<span class="tag">${icon('type')} ${gaps} gap${gaps === 1 ? '' : 's'}</span>` : ''}
+    <span class="tag">${steps.length} step${steps.length === 1 ? '' : 's'}</span>
+    ${adapter.auto ? `<span class="tag ok">${icon('play')} auto-advance</span>` : ''}
+    ${lastImages.length ? `<span class="tag">${icon('doc')} ${lastImages.length} image${lastImages.length === 1 ? '' : 's'}</span>` : ''}
+    ${blanks ? `<span class="tag warn">${icon('alert')} ${blanks} left blank</span>` : ''}
+    ${cov ? `<span class="tag ${cov.left ? 'warn' : 'ok'}">${cov.left ? `${cov.total - cov.left}/${cov.total} answered` : `all ${cov.total} answered`}</span>` : ''}
+    ${bad ? `<span class="tag warn">${icon('alert')} ${bad} to fix</span>` : `<span class="tag ok">${icon('shield')} verified</span>`}
   </div>`;
-}
+  if (plan?.summary) html += `<p class="summary">${esc(plan.summary)}</p>`;
 
-steps.forEach((s, i) => {
-  const el = idMap.get(String(s.id));
-  const name = stepName(s, el);
-  const c = checks[i] || { ok: true };
-  html += `<div class="step${c.ok ? '' : ' bad'}${s.blank ? ' blank' : ''}" data-row="${i}" style="animation-delay:${Math.min(i, 10) * 24}ms">
-    <div class="n"><b>${i + 1}</b>${TICK}</div>
-    <div>
-      <div class="act">${icon(ACT_ICON[s.action] || 'type')} ${esc(s.action)}</div>
-      <div class="lbl">${esc(cut(name, 90))}</div>
-      ${s.value ? `<div class="val">${esc(cut(s.value, 400))}</div>` : ''}
-      ${s.blank ? `<div class="note-line skip">${icon('alert')} left blank — nothing on the page to infer it from</div>` : ''}
-      <div class="why">${esc(s.why || '')}</div>
-      ${c.ok ? '' : `<div class="note-line err">${icon('alert')} ${esc(c.reason)}</div>`}
-      <div class="note-line" data-note hidden></div>
-    </div>
-  </div>`;
-});
+  if (unreadable) {
+    html += `<div class="box bad"><b>${icon('alert')} The document text did not come through</b>
+      Click once inside the document, then re-read.</div>
+      <div class="row" style="margin-top:9px"><button class="btn go" id="reread">${icon('refresh')} Re-read document</button></div>`;
+  }
 
-if (bad) {
-  html += `<div class="box bad"><b>${icon('alert')} ${bad} step${bad === 1 ? '' : 's'} would fail</b>
-    Fix with AI before running, or approve to run the rest.</div>
-    <div class="row" style="margin-top:10px">
-      <button class="btn go" id="fix">${icon('wand')} Fix with AI</button>
+  if (hasRunOptions() && !running) {
+    html += `<div class="opts">
+      <b>${icon('shield')} Before it runs</b>
+      <label class="chk"><input type="checkbox" id="opt-silent" ${cfg.silentAnswers ? 'checked' : ''}> ${adapter.id === 'docs'
+        ? 'Highlight the answers in the document — grey tint, no chatter'
+        : 'Silent answers — tint the correct ones grey, skip the chatter'}</label>
+      ${adapter.blocks && !adapter.keepSubmit ? `<label class="chk"><input type="checkbox" id="opt-submit" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit when this run is approved${cfg.silentAnswers ? ' (paused while silent)' : ''}</label>` : ''}
     </div>`;
-}
-if (blanks) {
-  html += `<div class="box warn"><b>${icon('alert')} ${blanks} question${blanks === 1 ? '' : 's'} left blank</b>
-    Nothing to infer them from. Want best guesses?</div>
-    <div class="row" style="margin-top:9px"><button class="btn go" id="blanks">${icon('wand')} Fill the blanks</button></div>`;
-}
-if (cov?.left) {
-  html += `<div class="box warn"><b>${icon('alert')} ${cov.left} question${cov.left === 1 ? '' : 's'} still blank</b>
-    <div class="row" style="margin-top:9px"><button class="btn go" id="fill">${icon('wand')} Fill the rest</button></div></div>`;
-}
-if (plan?.cautions?.length) {
-  html += `<div class="box warn"><b>${icon('alert')} Heads up</b><ul>${plan.cautions.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`;
-}
+  }
 
-setHTML(body, html);
-body.querySelector('#fix')?.addEventListener('click', fix);
-body.querySelector('#fill')?.addEventListener('click', fillRest);
-body.querySelector('#blanks')?.addEventListener('click', fillBlanks);
-body.querySelector('#reread')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
-const sil = body.querySelector('#opt-silent');
-if (sil) sil.onchange = () => { cfg.silentAnswers = sil.checked; store.write(cfg); render(); };
-const sub = body.querySelector('#opt-submit');
-if (sub) sub.onchange = () => { cfg.autoSubmit = sub.checked; store.write(cfg); };
+  steps.forEach((s, i) => {
+    const el = idMap.get(String(s.id));
+    const name = stepName(s, el);
+    const c = checks[i] || { ok: true };
+    html += `<div class="step${c.ok ? '' : ' bad'}${s.blank ? ' blank' : ''}" data-row="${i}" style="animation-delay:${Math.min(i, 10) * 24}ms">
+      <div class="n"><b>${i + 1}</b>${TICK}</div>
+      <div>
+        <div class="act">${icon(ACT_ICON[s.action] || 'type')} ${esc(s.action)}</div>
+        <div class="lbl">${esc(cut(name, 90))}</div>
+        ${s.value ? `<div class="val">${esc(cut(s.value, 400))}</div>` : ''}
+        ${s.blank ? `<div class="note-line skip">${icon('alert')} left blank — nothing on the page to infer it from</div>` : ''}
+        <div class="why">${esc(s.why || '')}</div>
+        ${c.ok ? '' : `<div class="note-line err">${icon('alert')} ${esc(c.reason)}</div>`}
+        <div class="note-line" data-note hidden></div>
+      </div>
+    </div>`;
+  });
 
+  if (bad) {
+    html += `<div class="box bad"><b>${icon('alert')} ${bad} step${bad === 1 ? '' : 's'} would fail</b>
+      Fix with AI before running, or approve to run the rest.</div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn go" id="fix">${icon('wand')} Fix with AI</button>
+      </div>`;
+  }
+  if (blanks) {
+    html += `<div class="box warn"><b>${icon('alert')} ${blanks} question${blanks === 1 ? '' : 's'} left blank</b>
+      Nothing to infer them from. Want best guesses?</div>
+      <div class="row" style="margin-top:9px"><button class="btn go" id="blanks">${icon('wand')} Fill the blanks</button></div>`;
+  }
+  if (cov?.left) {
+    html += `<div class="box warn"><b>${icon('alert')} ${cov.left} question${cov.left === 1 ? '' : 's'} still blank</b>
+      <div class="row" style="margin-top:9px"><button class="btn go" id="fill">${icon('wand')} Fill the rest</button></div></div>`;
+  }
+  if (plan?.cautions?.length) {
+    html += `<div class="box warn"><b>${icon('alert')} Heads up</b><ul>${plan.cautions.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`;
+  }
+
+  setHTML(body, html);
+  body.querySelector('#fix')?.addEventListener('click', fix);
+  body.querySelector('#fill')?.addEventListener('click', fillRest);
+  body.querySelector('#blanks')?.addEventListener('click', fillBlanks);
+  body.querySelector('#reread')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
+  const sil = body.querySelector('#opt-silent');
+  if (sil) sil.onchange = () => { cfg.silentAnswers = sil.checked; store.write(cfg); render(); };
+  const sub = body.querySelector('#opt-submit');
+  if (sub) sub.onchange = () => { cfg.autoSubmit = sub.checked; store.write(cfg); };
 }
 
 const note = (i, cls, msg) => {
-const slot = body.querySelector([data-row="${i}"] [data-note]);
-if (!slot) return;
-slot.hidden = false;
-slot.className = note-line ${cls};
-setHTML(slot, ${icon(cls === 'ok' ? 'check' : 'alert')} ${esc(msg)});
+  const slot = body.querySelector(`[data-row="${i}"] [data-note]`);
+  if (!slot) return;
+  slot.hidden = false;
+  slot.className = `note-line ${cls}`;
+  setHTML(slot, `${icon(cls === 'ok' ? 'check' : 'alert')} ${esc(msg)}`);
 };
 
 async function fillRest() {
-if (busy || running) return;
-setBusy(true); buttons(false);
-try {
-const snap = await scanAll();
-await topUp(ctxFor(snap, 'Fill the remaining questions with the correct answers.'));
-checks = preflight(); render(); drawMarks(); buttons(true);
-} catch (e) {
-showError(e);
-} finally {
-setBusy(false);
-}
+  if (busy || running) return;
+  setBusy(true); buttons(false);
+  try {
+    const snap = await scanAll();
+    await topUp(ctxFor(snap, 'Fill the remaining questions with the correct answers.'));
+    checks = preflight(); render(); drawMarks(); buttons(true);
+  } catch (e) {
+    showError(e);
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function fillBlanks() {
-const blanks = steps.filter(s => s.blank && s.id);
-if (!blanks.length || busy || running) return;
-setBusy(true); buttons(false);
-try {
-const snap = await scanAll();
-const listing = blanks.map(s => ${s.id} — ${s.label || ''} (why blank: ${s.why || 'unknown'})).join('\n');
-const p = await callModel(`${ctxFor(snap, 'These questions were left blank. Give your best answer for each.')}
+  const blanks = steps.filter(s => s.blank && s.id);
+  if (!blanks.length || busy || running) return;
+  setBusy(true); buttons(false);
+  try {
+    const snap = await scanAll();
+    const listing = blanks.map(s => `${s.id} — ${s.label || ''} (why blank: ${s.why || 'unknown'})`).join('\n');
+    const p = await callModel(`${ctxFor(snap, 'These questions were left blank. Give your best answer for each.')}
 
 Left blank:
 ${listing}
 
 Answer each one using the question wording, its option texts and its diagram. Return ONLY steps for these ids with a real value and blank:false. Keep blank only if there is genuinely nothing to go on.`, lastImages);
 
-  const byId = new Map(blanks.map(s => [String(s.id), s]));
-  for (const ns of p.steps || []) {
-    const hit = byId.get(String(ns.id));
-    if (hit && ns.value) {
-      hit.value = ns.value;
-      hit.blank = false;
-      if (ns.why) hit.why = ns.why;
+    const byId = new Map(blanks.map(s => [String(s.id), s]));
+    for (const ns of p.steps || []) {
+      const hit = byId.get(String(ns.id));
+      if (hit && ns.value) {
+        hit.value = ns.value;
+        hit.blank = false;
+        if (ns.why) hit.why = ns.why;
+      }
     }
+    checks = preflight(); render(); drawMarks(); buttons(true);
+  } catch (e) {
+    showError(e);
+  } finally {
+    setBusy(false);
   }
-  checks = preflight(); render(); drawMarks(); buttons(true);
-} catch (e) {
-  showError(e);
-} finally {
-  setBusy(false);
-}
-
 }
 
 async function fix() {
-const bad = checks.map((c, i) => c.ok ? null : ${i + 1}. ${steps[i].action} "${steps[i].label || steps[i].id}" → ${c.reason}).filter(Boolean);
-if (!bad.length) return;
-setBusy(true); buttons(false);
-try {
-const snap = await scanAll();
-const ctx = [
-ctxFor(snap, 'Repair the failing steps.'),
-'', 'Plan:', JSON.stringify(plan, null, 1),
-'', 'These steps fail validation:', bad.join('\n'),
-'Return the corrected full plan using only valid ids and option values. Keep every valid step.'
-].join('\n');
-plan = await callModel(ctx, lastImages);
-steps = (plan.steps || []).filter(s => s && s.action);
-sanitizeSteps();
-checks = preflight(); render(); drawMarks(); buttons(true);
-} catch (e) {
-showError(e);
-} finally {
-setBusy(false);
-}
+  const bad = checks.map((c, i) => c.ok ? null : `${i + 1}. ${steps[i].action} "${steps[i].label || steps[i].id}" → ${c.reason}`).filter(Boolean);
+  if (!bad.length) return;
+  setBusy(true); buttons(false);
+  try {
+    const snap = await scanAll();
+    const ctx = [
+      ctxFor(snap, 'Repair the failing steps.'),
+      '', 'Plan:', JSON.stringify(plan, null, 1),
+      '', 'These steps fail validation:', bad.join('\n'),
+      'Return the corrected full plan using only valid ids and option values. Keep every valid step.'
+    ].join('\n');
+    plan = await callModel(ctx, lastImages);
+    steps = (plan.steps || []).filter(s => s && s.action);
+    sanitizeSteps();
+    checks = preflight(); render(); drawMarks(); buttons(true);
+  } catch (e) {
+    showError(e);
+  } finally {
+    setBusy(false);
+  }
 }
 
 /* ═══════════════════════ tint ═══════════════════════ */
@@ -3511,498 +3481,495 @@ const TINT_DOC_BG = 'rgba(132,140,158,.085)';
 const TINT_DOC_BAR = 'inset 2px 0 0 rgba(150,158,180,.55)';
 
 function clearTint() {
-for (const t of tinted) {
-const el = t?.el;
-if (!el) continue;
-el.style.removeProperty('background-color');
-el.style.removeProperty('box-shadow');
-el.style.removeProperty('border-radius');
-el.style.removeProperty('display');
-}
-tinted = [];
+  for (const t of tinted) {
+    const el = t?.el;
+    if (!el) continue;
+    el.style.removeProperty('background-color');
+    el.style.removeProperty('box-shadow');
+    el.style.removeProperty('border-radius');
+    el.style.removeProperty('display');
+  }
+  tinted = [];
 }
 
 function paint(el, mode) {
-if (!el || !el.isConnected) return;
-if (mode === 'doc') {
-el.style.setProperty('background-color', TINT_DOC_BG, 'important');
-el.style.setProperty('box-shadow', TINT_DOC_BAR, 'important');
-tinted.push({ el });
-return;
-}
-el.style.setProperty('background-color', TINT_BG, 'important');
-el.style.setProperty('box-shadow', TINT_RING, 'important');
-el.style.setProperty('border-radius', '4px');
-if (el.tagName === 'SPAN') el.style.setProperty('display', 'inline-block');
-tinted.push({ el });
+  if (!el || !el.isConnected) return;
+  if (mode === 'doc') {
+    el.style.setProperty('background-color', TINT_DOC_BG, 'important');
+    el.style.setProperty('box-shadow', TINT_DOC_BAR, 'important');
+    tinted.push({ el });
+    return;
+  }
+  el.style.setProperty('background-color', TINT_BG, 'important');
+  el.style.setProperty('box-shadow', TINT_RING, 'important');
+  el.style.setProperty('border-radius', '4px');
+  if (el.tagName === 'SPAN') el.style.setProperty('display', 'inline-block');
+  tinted.push({ el });
 }
 
 function tintTarget(el) {
-if (!el) return null;
-if (isChoiceEl(el)) {
-const lab = el.closest('label')
-|| el.closest('.docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, [role=radio], [role=checkbox], li');
-if (lab) {
-const t = lab.querySelector('[dir="auto"], .docssharedWizToggleLabeledPrimaryText span, .freebirdFormviewerViewItemsRadioLabel span, span:last-of-type');
-return t || lab;
-}
-return el.parentElement || el;
-}
-if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el;
-return el;
+  if (!el) return null;
+  if (isChoiceEl(el)) {
+    const lab = el.closest('label')
+      || el.closest('.docssharedWizToggleLabeledContainer, .freebirdFormviewerViewItemsRadioOptionContainer, [role=radio], [role=checkbox], li');
+    if (lab) {
+      const t = lab.querySelector('[dir="auto"], .docssharedWizToggleLabeledPrimaryText span, .freebirdFormviewerViewItemsRadioLabel span, span:last-of-type');
+      return t || lab;
+    }
+    return el.parentElement || el;
+  }
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el;
+  return el;
 }
 
 function tintAnswers() {
-clearTint();
-steps.forEach(s => {
-if (!TINT_ACTIONS.has(s.action) || s.blank) return;
-paint(tintTarget(idMap.get(String(s.id))));
-});
+  clearTint();
+  steps.forEach(s => {
+    if (!TINT_ACTIONS.has(s.action) || s.blank) return;
+    paint(tintTarget(idMap.get(String(s.id))));
+  });
 }
 
 function tintDocAnswers() {
-clearTint();
-const lines = [...document.querySelectorAll('.kix-lineview')];
-if (!lines.length) return;
+  clearTint();
+  const lines = [...document.querySelectorAll('.kix-lineview')];
+  if (!lines.length) return;
 
-steps.forEach(s => {
-  if (s.blank || !['insert', 'type', 'replace'].includes(s.action) || !s.value) return;
-  const segments = String(s.value).split('\n').map(x => norm(x).slice(0, 28)).filter(x => x.length > 3);
-  for (const seg of segments) {
-    for (const line of lines) {
-      if (norm(line.textContent).includes(seg) && !tinted.some(t => t.el === line)) paint(line, 'doc');
+  steps.forEach(s => {
+    if (s.blank || !['insert', 'type', 'replace'].includes(s.action) || !s.value) return;
+    const segments = String(s.value).split('\n').map(x => norm(x).slice(0, 28)).filter(x => x.length > 3);
+    for (const seg of segments) {
+      for (const line of lines) {
+        if (norm(line.textContent).includes(seg) && !tinted.some(t => t.el === line)) paint(line, 'doc');
+      }
     }
-  }
-});
-
+  });
 }
 
 /* ═══════════════════════ auto submit ═══════════════════════ */
 const submitPick = () => [...document.querySelectorAll('button, [role=button], input[type=submit]')]
-.filter(b => visible(b) && !host?.contains(b))
-.find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
+  .filter(b => visible(b) && !host?.contains(b))
+  .find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
 
 async function autoSubmit() {
-const bodyText = () => document.body?.innerText || '';
-if (/your response has been recorded|response has been recorded/i.test(bodyText())) return 'already';
+  const bodyText = () => document.body?.innerText || '';
+  if (/your response has been recorded|response has been recorded/i.test(bodyText())) return 'already';
 
-const b = submitPick();
-if (!b) return false;
-await tap(b);
-await sleep(850);
-
-for (let i = 0; i < 3; i++) {
-  const confirm = [...document.querySelectorAll('button, [role=button]')]
-    .filter(x => x !== b && visible(x) && !host?.contains(x))
-    .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
-  if (!confirm) break;
-  await tap(confirm);
+  const b = submitPick();
+  if (!b) return false;
+  await tap(b);
   await sleep(850);
-}
 
-return waitFor(() => /response has been recorded/i.test(bodyText()), 4000, 150);
+  for (let i = 0; i < 3; i++) {
+    const confirm = [...document.querySelectorAll('button, [role=button]')]
+      .filter(x => x !== b && visible(x) && !host?.contains(x))
+      .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
+    if (!confirm) break;
+    await tap(confirm);
+    await sleep(850);
+  }
 
+  return waitFor(() => /response has been recorded/i.test(bodyText()), 4000, 150);
 }
 
 /* ═══════════════════════ marks ═══════════════════════ */
 function clearMarks() {
-cancelAnimationFrame(markRaf);
-marks.forEach(m => m?.remove());
-marks = [];
+  cancelAnimationFrame(markRaf);
+  marks.forEach(m => m?.remove());
+  marks = [];
 }
 
 const markEl = s => {
-if (s.action === 'replace' && adapter.id === 'docs') return null;
-return idMap.get(String(s.id)) || (isIdless(s) ? docTarget() : null);
+  if (s.action === 'replace' && adapter.id === 'docs') return null;
+  return idMap.get(String(s.id)) || (isIdless(s) ? docTarget() : null);
 };
 
 function positionMarks() {
-steps.forEach((s, i) => {
-const box = marks[i];
-const el = markEl(s);
-if (!box) return;
-if (!el || !el.isConnected) { box.style.display = 'none'; return; }
-const r = el.getBoundingClientRect();
-box.style.display = r.width < 2 ? 'none' : 'block';
-box.style.top = r.top + 'px';
-box.style.left = r.left + 'px';
-box.style.width = r.width + 'px';
-box.style.height = r.height + 'px';
-});
+  steps.forEach((s, i) => {
+    const box = marks[i];
+    const el = markEl(s);
+    if (!box) return;
+    if (!el || !el.isConnected) { box.style.display = 'none'; return; }
+    const r = el.getBoundingClientRect();
+    box.style.display = r.width < 2 ? 'none' : 'block';
+    box.style.top = r.top + 'px';
+    box.style.left = r.left + 'px';
+    box.style.width = r.width + 'px';
+    box.style.height = r.height + 'px';
+  });
 }
 
 function trackMarks() {
-cancelAnimationFrame(markRaf);
-const until = performance.now() + 700;
-const loop = () => {
-positionMarks();
-if (performance.now() < until) markRaf = requestAnimationFrame(loop);
-};
-markRaf = requestAnimationFrame(loop);
+  cancelAnimationFrame(markRaf);
+  const until = performance.now() + 700;
+  const loop = () => {
+    positionMarks();
+    if (performance.now() < until) markRaf = requestAnimationFrame(loop);
+  };
+  markRaf = requestAnimationFrame(loop);
 }
 
 function drawMarks() {
-clearMarks();
-steps.forEach((s, i) => {
-const el = markEl(s);
-if (!el || !el.isConnected) { marks.push(null); return; }
-const box = document.createElement('div');
-box.className = 'mk' + (checks[i] && !checks[i].ok ? ' bad' : '');
-setHTML(box, <span>${i + 1}</span>);
-document.documentElement.appendChild(box);
-marks.push(box);
-});
-positionMarks();
+  clearMarks();
+  steps.forEach((s, i) => {
+    const el = markEl(s);
+    if (!el || !el.isConnected) { marks.push(null); return; }
+    const box = document.createElement('div');
+    box.className = 'mk' + (checks[i] && !checks[i].ok ? ' bad' : '');
+    setHTML(box, `<span>${i + 1}</span>`);
+    document.documentElement.appendChild(box);
+    marks.push(box);
+  });
+  positionMarks();
 }
 
 /* ═══════════════════════ execution ═══════════════════════ */
 function readBack(el) {
-if (adapter.readBack) return adapter.readBack(el);
-const role = el.getAttribute('role');
-const on = isOn(el);
-if (on !== null) return String(on);
-if (el.isContentEditable) return el.innerText || '';
-if (el.tagName === 'SELECT' || role === 'listbox') return el.value ?? el.innerText ?? '';
-return el.value ?? el.innerText ?? '';
+  if (adapter.readBack) return adapter.readBack(el);
+  const role = el.getAttribute('role');
+  const on = isOn(el);
+  if (on !== null) return String(on);
+  if (el.isContentEditable) return el.innerText || '';
+  if (el.tagName === 'SELECT' || role === 'listbox') return el.value ?? el.innerText ?? '';
+  return el.value ?? el.innerText ?? '';
 }
 
 function isTextField(el) {
-if (!el) return false;
-if (el.isContentEditable) return true;
-if (el.tagName === 'TEXTAREA') return true;
-return el.tagName === 'INPUT' && !['radio', 'checkbox', 'submit', 'button'].includes(el.type);
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA') return true;
+  return el.tagName === 'INPUT' && !['radio', 'checkbox', 'submit', 'button'].includes(el.type);
 }
 
 async function perform(s, el, prevValue) {
-switch (s.action) {
-case 'type':
-case 'insert': {
-const replace = s.action === 'type';
-const atEnd = s.action === 'insert' || adapter.id === 'docs';
-const v = s.value || '';
-if (adapter.typeInto && adapter !== genericAdapter) return adapter.typeInto(el, v, atEnd, replace);
-if (el && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
-await insertEditable(el, v, atEnd, replace);
-return;
-}
-await typeIntoInput(el, v);
-return;
-}
-case 'replace': {
-if (!adapter.replace) throw new Error('gaps not supported here');
-const okr = await adapter.replace(el, s.id, s.value || '', s.label);
-if (!okr) throw new Error('gap not found');
-return true;
-}
-case 'fill':
-setNative(el, s.value || '');
-return;
-case 'select': {
-const want = norm(s.value);
-const opt = [...el.options].find(o => norm(o.text) === want || norm(o.value) === want)
-|| [...el.options].find(o => norm(o.text).includes(want));
-if (!opt) throw new Error('option missing');
-el.focus();
-el.value = opt.value;
-el.dispatchEvent(new Event('input', { bubbles: true }));
-el.dispatchEvent(new Event('change', { bubbles: true }));
-return;
-}
-case 'choose': {
-const want = norm(s.value);
-el.scrollIntoView({ block: 'center' });
-await tap(el);
-await sleep(230);
-const opts = [...document.querySelectorAll('[role=option], .quantumWizMenuPaperselectOption, [data-value]')].filter(visible);
-const hit = opts.find(o => norm(o.innerText || o.textContent) === want)
-|| opts.find(o => norm(o.innerText || o.textContent).includes(want));
-if (!hit) throw new Error(option "${cut(s.value, 22)}" not found);
-await tap(hit);
-await sleep(160);
-return;
-}
-case 'check': {
-const want = norm(s.value || 'true') !== 'false';
-const settled = await setChecked(el, want);
-if (!settled) softNote = 'box would not change';
-return;
-}
-case 'answer': {
-if (isTextField(el)) {
-if (s.value) await typeIntoInput(el, s.value);
-} else {
-const landed = await answerTap(el);
-if (!landed) softNote = 'clicked, no visible change';
-}
-return true;
-}
-case 'click':
-await tap(el);
-return;
-case 'advance': {
-const t = el || [...document.querySelectorAll('button, [role=button]')]
-.filter(b => visible(b) && !host?.contains(b))
-.find(b => ADVANCE_RE.test((b.innerText || '').trim()));
-if (!t) return true;
-await tap(t);
-return;
-}
-case 'drag': {
-const dst = idMap.get(String(s.target));
-if (!dst) throw new Error('drop target missing');
-await dragTo(el, dst);
-return;
-}
-case 'scroll':
-el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-return;
-case 'wait':
-await sleep(Math.min(6000, Number(s.value) || 600));
-return;
-default:
-if (FORMATS.includes(s.action)) return adapter.format(s.action, s.value, prevValue);
-return;
-}
+  switch (s.action) {
+    case 'type':
+    case 'insert': {
+      const replace = s.action === 'type';
+      const atEnd = s.action === 'insert' || adapter.id === 'docs';
+      const v = s.value || '';
+      if (adapter.typeInto && adapter !== genericAdapter) return adapter.typeInto(el, v, atEnd, replace);
+      if (el && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') {
+        await insertEditable(el, v, atEnd, replace);
+        return;
+      }
+      await typeIntoInput(el, v);
+      return;
+    }
+    case 'replace': {
+      if (!adapter.replace) throw new Error('gaps not supported here');
+      const okr = await adapter.replace(el, s.id, s.value || '', s.label);
+      if (!okr) throw new Error('gap not found');
+      return true;
+    }
+    case 'fill':
+      setNative(el, s.value || '');
+      return;
+    case 'select': {
+      const want = norm(s.value);
+      const opt = [...el.options].find(o => norm(o.text) === want || norm(o.value) === want)
+        || [...el.options].find(o => norm(o.text).includes(want));
+      if (!opt) throw new Error('option missing');
+      el.focus();
+      el.value = opt.value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    case 'choose': {
+      const want = norm(s.value);
+      el.scrollIntoView({ block: 'center' });
+      await tap(el);
+      await sleep(230);
+      const opts = [...document.querySelectorAll('[role=option], .quantumWizMenuPaperselectOption, [data-value]')].filter(visible);
+      const hit = opts.find(o => norm(o.innerText || o.textContent) === want)
+        || opts.find(o => norm(o.innerText || o.textContent).includes(want));
+      if (!hit) throw new Error(`option "${cut(s.value, 22)}" not found`);
+      await tap(hit);
+      await sleep(160);
+      return;
+    }
+    case 'check': {
+      const want = norm(s.value || 'true') !== 'false';
+      const settled = await setChecked(el, want);
+      if (!settled) softNote = 'box would not change';
+      return;
+    }
+    case 'answer': {
+      if (isTextField(el)) {
+        if (s.value) await typeIntoInput(el, s.value);
+      } else {
+        const landed = await answerTap(el);
+        if (!landed) softNote = 'clicked, no visible change';
+      }
+      return true;
+    }
+    case 'click':
+      await tap(el);
+      return;
+    case 'advance': {
+      const t = el || [...document.querySelectorAll('button, [role=button]')]
+        .filter(b => visible(b) && !host?.contains(b))
+        .find(b => ADVANCE_RE.test((b.innerText || '').trim()));
+      if (!t) return true;
+      await tap(t);
+      return;
+    }
+    case 'drag': {
+      const dst = idMap.get(String(s.target));
+      if (!dst) throw new Error('drop target missing');
+      await dragTo(el, dst);
+      return;
+    }
+    case 'scroll':
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    case 'wait':
+      await sleep(Math.min(6000, Number(s.value) || 600));
+      return;
+    default:
+      if (FORMATS.includes(s.action)) return adapter.format(s.action, s.value, prevValue);
+      return;
+  }
 }
 
 async function executePlan(done = new Set()) {
-if (adapter?.id === 'forms' && cfg.silentAnswers) {
-console.warn('[Page Pilot] Silent mode blocked form execution.');
-return { ok: 0, failed: 0, blanks: 0 };
-}
-const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 90, after: 100 });
-let ok = 0, failed = 0, blanks = 0;
+  if (adapter?.id === 'forms' && cfg.silentAnswers) {
+    console.warn('[Page Pilot] Silent mode blocked form execution.');
+    return { ok: 0, failed: 0, blanks: 0 };
+  }
+  const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 90, after: 100 });
+  let ok = 0, failed = 0, blanks = 0;
 
-for (let i = 0; i < steps.length; i++) {
-  if (cancelled) break;
-  const s = steps[i];
-  const el = idMap.get(String(s.id));
+  for (let i = 0; i < steps.length; i++) {
+    if (cancelled) break;
+    const s = steps[i];
+    const el = idMap.get(String(s.id));
 
-  if (!done.has(s)) {
-    if (s.action === 'note') {
-      note(i, 'ok', 'informational');
-    } else if (s.blank) {
-      note(i, 'skip', 'left blank');
-      blanks++;
-    } else if (!NO_ELEMENT.includes(s.action) && !isIdless(s) && (!el || !el.isConnected)) {
-      note(i, 'err', 'control left the page');
-      failed++;
-    } else if (checks[i] && !checks[i].ok) {
-      note(i, 'err', checks[i].reason);
-      failed++;
-    } else {
-      let prevValue = '';
-      for (let j = i - 1; j >= 0; j--) {
-        const p = steps[j];
-        if (['insert', 'replace', 'type', 'fill'].includes(p.action) && p.value) { prevValue = p.value; break; }
-        if (!FORMATS.includes(p.action)) break;
-      }
-
-      softNote = '';
-      try {
-        el?.scrollIntoView({ block: 'center' });
-        await sleep(pace.before);
-        if (cancelled) break;
-
-        const res = await perform(s, el, prevValue);
-        await sleep(pace.after);
-
-        let bad = false;
-        if (res === false) {
-          note(i, 'err', 'value did not reach the document');
-          failed++;
-          bad = true;
+    if (!done.has(s)) {
+      if (s.action === 'note') {
+        note(i, 'ok', 'informational');
+      } else if (s.blank) {
+        note(i, 'skip', 'left blank');
+        blanks++;
+      } else if (!NO_ELEMENT.includes(s.action) && s.action !== 'replace' && !isIdless(s) && (!el || !el.isConnected)) {
+        note(i, 'err', 'control left the page');
+        failed++;
+      } else if (checks[i] && !checks[i].ok) {
+        note(i, 'err', checks[i].reason);
+        failed++;
+      } else {
+        let prevValue = '';
+        for (let j = i - 1; j >= 0; j--) {
+          const p = steps[j];
+          if (['insert', 'replace', 'type', 'fill'].includes(p.action) && p.value) { prevValue = p.value; break; }
+          if (!FORMATS.includes(p.action)) break;
         }
-        if (!bad && res === undefined && el && ['type', 'insert', 'fill', 'select', 'choose'].includes(s.action)) {
-          const probe = norm(cut(s.value || '', 40));
-          if (probe && !norm(readBack(el)).includes(probe)) {
-            note(i, 'err', 'value did not stick');
+
+        softNote = '';
+        try {
+          el?.scrollIntoView({ block: 'center' });
+          await sleep(pace.before);
+          if (cancelled) break;
+
+          const res = await perform(s, el, prevValue);
+          await sleep(pace.after);
+
+          let bad = false;
+          if (res === false) {
+            note(i, 'err', 'value did not reach the document');
             failed++;
             bad = true;
           }
+          if (!bad && res === undefined && el && ['type', 'insert', 'fill', 'select', 'choose'].includes(s.action)) {
+            const probe = norm(cut(s.value || '', 40));
+            if (probe && !norm(readBack(el)).includes(probe)) {
+              note(i, 'err', 'value did not stick');
+              failed++;
+              bad = true;
+            }
+          }
+          if (!bad) {
+            done.add(s);
+            body.querySelector(`[data-row="${i}"]`)?.classList.add('ok');
+            const m = marks[i];
+            if (m) m.classList.add('done');
+            note(i, 'ok', softNote || 'done');
+            ok++;
+          }
+        } catch (e) {
+          note(i, 'err', e.message);
+          failed++;
         }
-        if (!bad) {
-          done.add(s);
-          body.querySelector(`[data-row="${i}"]`)?.classList.add('ok');
-          const m = marks[i];
-          if (m) m.classList.add('done');
-          note(i, 'ok', softNote || 'done');
-          ok++;
-        }
-      } catch (e) {
-        note(i, 'err', e.message);
-        failed++;
+        await sleep(40);
       }
-      await sleep(40);
     }
   }
-}
-return { ok, failed, blanks };
-
+  return { ok, failed, blanks };
 }
 
 async function approve() {
-if (running || !steps.length) return;
-const id = ++runSeq;
-running = true; cancelled = false;
-root.getElementById('approve').disabled = true;
-root.getElementById('deny').className = 'btn stop';
-setHTML(root.getElementById('deny'), ${icon('square')} Stop);
-root.getElementById('deny').disabled = false;
+  if (running || !steps.length) return;
+  const id = ++runSeq;
+  running = true; cancelled = false;
+  root.getElementById('approve').disabled = true;
+  root.getElementById('deny').className = 'btn stop';
+  setHTML(root.getElementById('deny'), `${icon('square')} Stop`);
+  root.getElementById('deny').disabled = false;
 
-const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
-const auto = !!adapter.auto && cfg.autoRounds;
-const deadline = performance.now() + 30 * 60 * 1000;
-let ok = 0, failed = 0, blanked = 0, round = 1, halted = '';
+  const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
+  const auto = !!adapter.auto && cfg.autoRounds;
+  const deadline = performance.now() + 30 * 60 * 1000;
+  let ok = 0, failed = 0, blanked = 0, round = 1, halted = '';
 
-try {
-  while (!silentPreview && !cancelled && id === runSeq && round <= 200 && performance.now() < deadline) {
-    const r = await executePlan();
-    ok += r.ok; failed += r.failed; blanked += r.blanks;
-    if (!auto || cancelled || id !== runSeq) break;
+  try {
+    while (!silentPreview && !cancelled && id === runSeq && round <= 200 && performance.now() < deadline) {
+      const r = await executePlan();
+      ok += r.ok; failed += r.failed; blanked += r.blanks;
+      if (!auto || cancelled || id !== runSeq) break;
 
-    setHTML(body, loading(`Round ${round} done · waiting for the next question…`));
+      setHTML(body, loading(`Round ${round} done · waiting for the next question…`));
 
-    let moved = false;
-    try {
-      moved = await waitForNextQuestion(sig, 3500);
-      if (!moved && !cancelled && id === runSeq) {
-        setHTML(body, loading(`Round ${round} done · trying to advance…`));
-        const pushed = await nudge();
-        if (pushed) moved = await waitForNextQuestion(sig, 10000);
-      }
-    } catch (e) { console.warn('[Page Pilot] advance failed', e); }
+      let moved = false;
+      try {
+        moved = await waitForNextQuestion(sig, 3500);
+        if (!moved && !cancelled && id === runSeq) {
+          setHTML(body, loading(`Round ${round} done · trying to advance…`));
+          const pushed = await nudge();
+          if (pushed) moved = await waitForNextQuestion(sig, 10000);
+        }
+      } catch (e) { console.warn('[Page Pilot] advance failed', e); }
 
-    if (!moved || cancelled || id !== runSeq) {
-      if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
-      break;
-    }
-
-    round++;
-    try {
-      const snap = await scanAll();
-      if (id !== runSeq) break;
-      const ctx = ctxFor(snap, 'Answer the new question. Pick the correct option.');
-      let p = null;
-      for (let attempt = 0; attempt < 3 && !p && !cancelled && id === runSeq; attempt++) {
-        try { p = await callModel(ctx, snap.images); } catch { await sleep(500); }
-      }
-      if (!p) {
-        halted = 'The model did not answer the next question.';
+      if (!moved || cancelled || id !== runSeq) {
+        if (!cancelled && id === runSeq) halted = 'No new question appeared — the quiz is probably finished.';
         break;
       }
-      steps = (p.steps || []).filter(s => s && s.action);
-      if (!steps.length) {
-        const again = await waitForNextQuestion(sig, 5000);
-        if (again) {
-          round--;
-        } else {
-          halted = 'The next question had nothing to answer.';
+
+      round++;
+      try {
+        const snap = await scanAll();
+        if (id !== runSeq) break;
+        const ctx = ctxFor(snap, 'Answer the new question. Pick the correct option.');
+        let p = null;
+        for (let attempt = 0; attempt < 3 && !p && !cancelled && id === runSeq; attempt++) {
+          try { p = await callModel(ctx, snap.images); } catch { await sleep(500); }
+        }
+        if (!p) {
+          halted = 'The model did not answer the next question.';
           break;
         }
-      } else {
-        checks = preflight();
-        render(); drawMarks();
+        steps = (p.steps || []).filter(s => s && s.action);
+        if (!steps.length) {
+          const again = await waitForNextQuestion(sig, 5000);
+          if (again) {
+            round--;
+          } else {
+            halted = 'The next question had nothing to answer.';
+            break;
+          }
+        } else {
+          sanitizeSteps();
+          checks = preflight();
+          render(); drawMarks();
+        }
+      } catch (e) {
+        halted = e?.message || 'Something went wrong on the next question.';
+        break;
       }
-    } catch (e) {
-      halted = e?.message || 'Something went wrong on the next question.';
-      break;
+      await sleep(220);
     }
-    await sleep(220);
+    if (!cancelled && id === runSeq && performance.now() >= deadline) halted = 'Hit the 30 minute cap.';
+  } catch (e) {
+    halted = e?.message || 'The run stopped unexpectedly.';
+  } finally {
+    if (id === runSeq) {
+      running = false;
+      root.getElementById('approve').disabled = false;
+      setHTML(root.getElementById('approve'), `${icon('check')} Approve &amp; run`);
+      root.getElementById('deny').className = 'btn ghost';
+      setHTML(root.getElementById('deny'), `${icon('x')} Deny`);
+    }
   }
-  if (!cancelled && id === runSeq && performance.now() >= deadline) halted = 'Hit the 30 minute cap.';
-} catch (e) {
-  halted = e?.message || 'The run stopped unexpectedly.';
-} finally {
-  if (id === runSeq) {
-    running = false;
-    root.getElementById('approve').disabled = false;
-    setHTML(root.getElementById('approve'), `${icon('check')} Approve &amp; run`);
-    root.getElementById('deny').className = 'btn ghost';
-    setHTML(root.getElementById('deny'), `${icon('x')} Deny`);
+
+  if (id !== runSeq) return;
+
+  if (adapter.id === 'forms' && !silentPreview) { try { await enforceMulti(); } catch {} }
+
+  if (hasRunOptions() && cfg.silentAnswers) {
+    refreshIds();
+    if (adapter.id === 'docs') tintDocAnswers();
+    else tintAnswers();
   }
-}
 
-if (id !== runSeq) return;
+  let submitted = false;
+  if (adapter.blocks && !adapter.keepSubmit && cfg.autoSubmit && !cfg.silentAnswers && !cancelled) {
+    try { submitted = (await autoSubmit()) === true; } catch {}
+  }
 
-if (adapter.id === 'forms' && !silentPreview) { try { await enforceMulti(); } catch {} }
+  const cov = answered();
+  const blankNote = blanked ? ` · ${blanked} left blank` : '';
 
-if (hasRunOptions() && cfg.silentAnswers) {
-  refreshIds();
-  if (adapter.id === 'docs') tintDocAnswers();
-  else tintAnswers();
-}
+  if (hasRunOptions() && cfg.silentAnswers) {
+    if (silentPreview) appendHTML(body, `<div class="box warn"><b>${icon('eye')} Preview only</b>Silent mode prevented all form changes. Turn silent mode off to enter answers.</div>`);
+    if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
+    if (failed) appendHTML(body, `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>Answers are highlighted where they landed.</div>`);
+    if (blanked) appendHTML(body, `<div class="box warn"><b>${icon('alert')} ${blanked} left blank</b>No answer could be inferred.</div>`);
+    appendHTML(body, `<div class="row" style="margin-top:10px"><button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
+    body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
+    return;
+  }
 
-let submitted = false;
-if (adapter.blocks && !adapter.keepSubmit && cfg.autoSubmit && !cfg.silentAnswers && !cancelled) {
-  try { submitted = (await autoSubmit()) === true; } catch {}
-}
-
-const cov = answered();
-const blankNote = blanked ? ` · ${blanked} left blank` : '';
-
-if (hasRunOptions() && cfg.silentAnswers) {
-  if (silentPreview) appendHTML(body, `<div class="box warn"><b>${icon('eye')} Preview only</b>Silent mode prevented all form changes. Turn silent mode off to enter answers.</div>`);
   if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
-  if (failed) appendHTML(body, `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>Answers are highlighted where they landed.</div>`);
-  if (blanked) appendHTML(body, `<div class="box warn"><b>${icon('alert')} ${blanked} left blank</b>No answer could be inferred.</div>`);
-  appendHTML(body, `<div class="row" style="margin-top:10px"><button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
+  if (submitted) appendHTML(body, `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${icon('check')} Form submitted</b></div>`);
+
+  const verdict = failed === 0
+    ? `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${TICK} ${auto ? `${round} round${round === 1 ? '' : 's'}` : 'Clean run'}</b>${ok} step${ok === 1 ? '' : 's'} applied${blankNote}${cov ? ` · ${cov.total - cov.left}/${cov.total} questions answered` : ''}.</div>`
+    : `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>${ok} applied${blankNote}. Review the marked rows.</div>`;
+  appendHTML(body, verdict + `<div class="row" style="margin-top:10px">
+    <button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
   body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
-  return;
-}
-
-if (halted) appendHTML(body, `<div class="box warn"><b>${icon('alert')} Stopped</b>${esc(halted)}</div>`);
-if (submitted) appendHTML(body, `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${icon('check')} Form submitted</b></div>`);
-
-const verdict = failed === 0
-  ? `<div class="box warn" style="background:rgba(111,224,166,.10);border-color:rgba(111,224,166,.3);color:#b5f5d4"><b style="color:#b5f5d4">${TICK} ${auto ? `${round} round${round === 1 ? '' : 's'}` : 'Clean run'}</b>${ok} step${ok === 1 ? '' : 's'} applied${blankNote}${cov ? ` · ${cov.total - cov.left}/${cov.total} questions answered` : ''}.</div>`
-  : `<div class="box bad"><b>${icon('alert')} ${failed} step${failed === 1 ? '' : 's'} failed</b>${ok} applied${blankNote}. Review the marked rows.</div>`;
-appendHTML(body, verdict + `<div class="row" style="margin-top:10px">
-  <button class="btn ghost" id="rescan">${icon('refresh')} Re-scan page</button></div>`);
-body.querySelector('#rescan').onclick = () => { steps = []; checks = []; ask(''); };
-
 }
 
 function deny() {
-if (running) { cancelled = true; abortAll(); hideAuto(); return; }
-abortAll();
-setBusy(false);
-clearMarks(); clearTint();
-steps = []; checks = []; plan = null;
-welcome();
+  if (running) { cancelled = true; abortAll(); hideAuto(); return; }
+  abortAll();
+  setBusy(false);
+  clearMarks(); clearTint();
+  steps = []; checks = []; plan = null;
+  welcome();
 }
 
 /* ═══════════════════════ hotkeys ═══════════════════════ */
 function onKey(e) {
-if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
-e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-autoRun();
-return;
-}
-if (e.ctrlKey && e.altKey && (e.code === 'KeyP' || (e.key || '').toLowerCase() === 'p')) {
-e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-toggle();
-return;
-}
-if (e.key === 'Escape' && host && panel && panel.style.display !== 'none' && document.activeElement !== input) close();
+  if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+    autoRun();
+    return;
+  }
+  if (e.ctrlKey && e.altKey && (e.code === 'KeyP' || (e.key || '').toLowerCase() === 'p')) {
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+    toggle();
+    return;
+  }
+  if (e.key === 'Escape' && host && panel && panel.style.display !== 'none' && document.activeElement !== input) close();
 }
 
 function bindDoc(doc) {
-if (!doc || doc.__vppBound) return;
-doc.__vppBound = true;
-doc.addEventListener('keydown', onKey, true);
+  if (!doc || doc.__vppBound) return;
+  doc.__vppBound = true;
+  doc.addEventListener('keydown', onKey, true);
 }
 
 function bindFrames() {
-bindDoc(document);
-for (const f of document.querySelectorAll('iframe')) {
-try {
-if (f.contentDocument) {
-bindDoc(f.contentDocument);
-f.addEventListener('load', () => { try { bindDoc(f.contentDocument); } catch {} }, { once: true });
-}
-} catch {}
-}
+  bindDoc(document);
+  for (const f of document.querySelectorAll('iframe')) {
+    try {
+      if (f.contentDocument) {
+        bindDoc(f.contentDocument);
+        f.addEventListener('load', () => { try { bindDoc(f.contentDocument); } catch {} }, { once: true });
+      }
+    } catch {}
+  }
 }
 
 /* ═══════════════════════ boot ═══════════════════════ */
@@ -4010,26 +3977,26 @@ bindFrames();
 
 let mo = 0;
 new MutationObserver(() => {
-if (mo) return;
-mo = setTimeout(() => { mo = 0; bindFrames(); }, 220);
+  if (mo) return;
+  mo = setTimeout(() => { mo = 0; bindFrames(); }, 220);
 }).observe(document.documentElement, { childList: true, subtree: true });
 
 addEventListener('scroll', () => { if (marks.length) trackMarks(); }, { passive: true });
 addEventListener('resize', () => {
-if (marks.length) positionMarks();
-placePanel();
-savePos();
+  if (marks.length) positionMarks();
+  placePanel();
+  savePos();
 });
 
 setInterval(() => {
-if (!busy || running) return;
-if (Date.now() - busySince < 120000) return;
-if (activeAborts.size) return;
-setBusy(false);
-if (panel && panel.style.display !== 'none') {
-appendHTML(body, <div class="box warn"><b>${icon('alert')} That stalled</b>Reset after two minutes. Try again.</div>);
-buttons(!!steps.length);
-}
+  if (!busy || running) return;
+  if (Date.now() - busySince < 120000) return;
+  if (activeAborts.size) return;
+  setBusy(false);
+  if (panel && panel.style.display !== 'none') {
+    appendHTML(body, `<div class="box warn"><b>${icon('alert')} That stalled</b>Reset after two minutes. Try again.</div>`);
+    buttons(!!steps.length);
+  }
 }, 5000);
 
 build();
