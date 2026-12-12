@@ -218,19 +218,7 @@ const LUCIDE = {
   lock: `<rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`
 };
 
-const icon = (n, s = 15) => `
-  <svg
-    width="${s}"
-    height="${s}"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    xmlns="http://www.w3.org/2000/svg"
-  >${LUCIDE[n] || ''}</svg>
-`;
+const icon = (n, s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[n] || ''}</svg>`;
 
 const TICK = <svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5 9.7 17.7 19.7 6.6"/></svg>;
 const LOGO = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 14.6 9l6.4 2.6-6.4 2.6L12 20.6 9.4 14.2 3 11.6 9.4 9Z"/></svg>;
