@@ -3,53 +3,95 @@
   if (window.__vpp) return;
   window.__vpp = true;
 
-  /* ═══════════════════════ trusted types ═══════════════════════ */
+  /* ═══════════════════════ trusted types v2 ═══════════════════════ */
   const ttPolicy = (() => {
     const TT = (typeof unsafeWindow !== 'undefined' && unsafeWindow.trustedTypes) || window.trustedTypes;
-    if (!TT) return null;
-    for (const n of ['vpp-' + Math.random().toString(36).slice(2, 8), 'default', 'vpp']) {
-      try { return TT.createPolicy(n, { createHTML: s => s }); } catch {}
+    if (!TT || typeof TT.createPolicy !== 'function') return null;
+    const opts = { createHTML: s => s, createScript: s => s, createScriptURL: s => s };
+    const names = ['default', 'vpp', 'page-pilot', 'pilot', 'ui'];
+    for (let i = 0; i < 10; i++) names.push('vpp-' + Math.random().toString(36).slice(2, 9));
+    for (const n of names) {
+      try { return TT.createPolicy(n, opts); } catch {}
     }
-    try { return TT.getPolicy?.('default') || null; } catch {}
     return null;
   })();
 
+  const asHTML = s => { try { return ttPolicy ? ttPolicy.createHTML(s) : s; } catch { return s; } };
+  const asScript = s => { try { return ttPolicy ? ttPolicy.createScript(s) : s; } catch { return s; } };
+  const asURL = s => { try { return ttPolicy ? ttPolicy.createScriptURL(s) : s; } catch { return s; } };
+
   function setHTML(el, str) {
     if (!el) return;
-    if (ttPolicy) { try { el.innerHTML = ttPolicy.createHTML(str); return; } catch {} }
-    try { el.innerHTML = str; return; } catch {}
-    const d = new DOMParser().parseFromString(str, 'text/html');
+    try { el.innerHTML = asHTML(str); return; } catch {}
+    const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
     el.replaceChildren(...[...d.body.childNodes].map(n => document.importNode(n, true)));
   }
 
   function appendHTML(el, str) {
     if (!el) return;
-    const d = new DOMParser().parseFromString(str, 'text/html');
+    const d = new DOMParser().parseFromString(asHTML(str), 'text/html');
     el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
   }
 
+  /* ═══════════════════════ storage ═══════════════════════ */
+  const bridge = window.__vppGM;
+  const gstore = (bridge && typeof bridge.get === 'function')
+    ? {
+        get: (k, d) => { try { const v = bridge.get(k); return v == null ? d : v; } catch { return d; } },
+        set: (k, v) => { try { bridge.set(k, v); } catch {} }
+      }
+    : {
+        get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
+        set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }
+      };
+
   /* ═══════════════════════ config ═══════════════════════ */
-  const CFG_KEY = 'vpp.cfg.v2';
+  const CFG_KEY = 'vpp.cfg.v3';
+  const POS_KEY = 'vpp.pos.v1';
+  const MODEL = 'gemini-3.5-flash-lite';
+
   const DEFAULTS = {
-    apiKey: '', model: 'gemini-2.5-flash',
+    apiKey: '', model: MODEL,
     maxElements: 200, maxText: 9000,
-    includeText: true, includeImages: true, launcher: true,
+    includeText: true, includeImages: true,
     review: true, autoRounds: true, typeSpeed: 0,
-    silentAnswers: false, autoSubmit: false
+    silentAnswers: false, autoSubmit: false,
+    theme: 'glass', motion: true, quizDelay: 120
   };
+
   const store = {
     read() {
       try {
-        const raw = typeof GM_getValue === 'function' ? GM_getValue(CFG_KEY, null) : localStorage.getItem(CFG_KEY);
-        return raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
+        const raw = gstore.get(CFG_KEY, null);
+        const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
+        v.model = MODEL;
+        return v;
       } catch { return { ...DEFAULTS }; }
     },
     write(v) {
-      const s = JSON.stringify(v);
-      try { typeof GM_setValue === 'function' ? GM_setValue(CFG_KEY, s) : localStorage.setItem(CFG_KEY, s); } catch {}
+      const copy = { ...v, model: MODEL };
+      try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
     }
   };
   let cfg = store.read();
+
+  let pos = (() => {
+    try {
+      const raw = gstore.get(POS_KEY, '');
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      return Number.isFinite(p?.left) && Number.isFinite(p?.top) ? p : null;
+    } catch { return null; }
+  })();
+
+  const savePos = () => {
+    if (!panel) return;
+    const l = parseFloat(panel.style.left);
+    const t = parseFloat(panel.style.top);
+    if (!Number.isFinite(l) || !Number.isFinite(t)) return;
+    pos = { left: l, top: t };
+    try { gstore.set(POS_KEY, JSON.stringify(pos)); } catch {}
+  };
 
   /* ═══════════════════════ helpers ═══════════════════════ */
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -124,7 +166,8 @@
     grip: `<circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/>`,
     arrow: `<path d="M5 12h14M13 6l6 6-6 6"/>`,
     play: `<path d="M6 4l14 8-14 8z"/>`,
-    clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`
+    clock: `<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+    lock: `<rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`
   };
   const icon = (n, s = 15) =>
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[n] || ''}</svg>`;
@@ -172,7 +215,7 @@
       border: 1px solid var(--line-2);
       box-shadow: 0 34px 80px -28px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.14);
       z-index: 2147483000; pointer-events: auto !important;
-      animation: vppPopIn .2s cubic-bezier(.22,1,.36,1);
+      animation: vppPopIn .22s cubic-bezier(.22,1,.36,1);
     }
     @keyframes vppPopIn { from { transform: translateY(-8px) scale(.985); } }
 
@@ -190,9 +233,9 @@
     .vpp-root .hd span { display: block; font-size: 10.5px; color: var(--faint); }
     .vpp-root .ico { background: var(--card); border: 1px solid var(--line); color: var(--dim);
       cursor: pointer; padding: 6px; border-radius: 9px; display: grid; place-items: center;
-      transition: transform .12s, background .12s, color .12s; }
-    .vpp-root .ico:hover { background: var(--card-2); color: #fff; }
-    .vpp-root .ico:active { transform: scale(.92); }
+      transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s, color .14s; }
+    .vpp-root .ico:hover { background: var(--card-2); color: #fff; transform: rotate(22deg); }
+    .vpp-root .ico:active { transform: scale(.9); }
 
     .vpp-root .scroll { overflow-y: auto; padding: 14px; flex: 1; scrollbar-width: thin;
       scrollbar-color: var(--line-2) transparent; }
@@ -262,7 +305,9 @@
 
     .vpp-root .empty { text-align: center; padding: 28px 16px 20px; color: var(--faint); }
     .vpp-root .orb { width: 52px; height: 52px; margin: 0 auto 13px; border-radius: 16px; display: grid; place-items: center;
-      background: var(--card); border: 1px solid var(--line-2); color: #dfe3eb; }
+      background: var(--card); border: 1px solid var(--line-2); color: #dfe3eb;
+      animation: vppFloat 4.5s ease-in-out infinite; }
+    @keyframes vppFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
     .vpp-root .empty p { margin: 0 0 4px; font-size: 12.5px; color: #ccd1dc; }
     .vpp-root .empty small { font-size: 11px; color: var(--faint); }
 
@@ -287,11 +332,16 @@
     .vpp-root .btn { position: relative; flex: 1; border: 0; border-radius: 11px; padding: 10px; font-size: 12px;
       font-weight: 660; cursor: pointer; overflow: hidden; font-family: inherit; line-height: 1.2;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      transition: transform .12s, background .14s; }
+      transition: transform .16s cubic-bezier(.34,1.56,.64,1), background .14s, box-shadow .14s; }
     .vpp-root .btn svg { width: 13px; height: 13px; }
+    .vpp-root .btn::after { content: ''; position: absolute; inset: 0; border-radius: inherit;
+      background: radial-gradient(120px 60px at var(--mx,50%) var(--my,50%), rgba(255,255,255,.28), transparent 70%);
+      opacity: 0; transition: opacity .2s; pointer-events: none; }
+    .vpp-root .btn:hover:not(:disabled)::after { opacity: 1; }
+    .vpp-root .btn:hover:not(:disabled) { transform: translateY(-1px); }
     .vpp-root .btn:active:not(:disabled) { transform: scale(.975); }
     .vpp-root .btn.go { background: #fff; color: #0d0f16; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
-    .vpp-root .btn.go:hover:not(:disabled) { background: #e9ebef; }
+    .vpp-root .btn.go:hover:not(:disabled) { background: #e9ebef; box-shadow: 0 8px 22px rgba(0,0,0,.45); }
     .vpp-root .btn.ghost { background: var(--card); color: #dde1e9; border: 1px solid var(--line); }
     .vpp-root .btn.ghost:hover:not(:disabled) { background: var(--card-2); }
     .vpp-root .btn.stop { background: rgba(247,139,139,.14); color: #ffb9b9; border: 1px solid rgba(247,139,139,.32); }
@@ -301,26 +351,107 @@
     .vpp-root textarea { flex: 1; resize: none; height: 36px; min-height: 36px; max-height: 110px;
       background: rgba(0,0,0,.32); border: 1px solid var(--line); border-radius: 11px;
       color: var(--ink); padding: 9px 11px; font-size: 12px; font-family: inherit; outline: none;
-      transition: border-color .14s; }
-    .vpp-root textarea:focus { border-color: rgba(182,164,248,.55); }
+      transition: border-color .14s, box-shadow .14s; }
+    .vpp-root textarea:focus { border-color: rgba(182,164,248,.55); box-shadow: 0 0 0 3px rgba(182,164,248,.12); }
     .vpp-root textarea::placeholder { color: var(--faint); }
     .vpp-root .send { width: 36px; flex: 0 0 auto; background: var(--card); border: 1px solid var(--line);
-      border-radius: 11px; color: #dde1e9; cursor: pointer; display: grid; place-items: center; transition: .14s; }
-    .vpp-root .send:hover:not(:disabled) { background: #fff; color: #0d0f16; }
+      border-radius: 11px; color: #dde1e9; cursor: pointer; display: grid; place-items: center;
+      transition: .16s cubic-bezier(.34,1.56,.64,1); }
+    .vpp-root .send:hover:not(:disabled) { background: #fff; color: #0d0f16; transform: rotate(-8deg) scale(1.06); }
     .vpp-root .send:disabled { opacity: .34; cursor: not-allowed; }
 
-    .vpp-root .set { display: grid; gap: 12px; }
-    .vpp-root label.f { display: grid; gap: 6px; font-size: 10px; color: var(--dim); font-weight: 700;
-      letter-spacing: .7px; text-transform: uppercase; }
-    .vpp-root input[type=text], .vpp-root input[type=password], .vpp-root input[type=number] {
+    /* ── settings sheet ── */
+    .vpp-root .set { display: grid; gap: 13px; }
+    .vpp-root .tabs { position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
+      gap: 2px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.30);
+      border: 1px solid var(--line); --i: 0; }
+    .vpp-root .tabs::before { content: ''; position: absolute; top: 3px; bottom: 3px; left: 3px;
+      width: calc((100% - 6px) / 4); border-radius: 9px; background: var(--card-2);
+      box-shadow: 0 2px 10px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.14);
+      transform: translateX(calc(var(--i) * 100%));
+      transition: transform .34s cubic-bezier(.34,1.4,.64,1); }
+    .vpp-root .tab { position: relative; z-index: 1; border: 0; background: none; cursor: pointer;
+      font: 600 11px/1 inherit; color: var(--dim); padding: 9px 4px; border-radius: 9px;
+      transition: color .18s; }
+    .vpp-root .tab:hover { color: #e6e9f0; }
+    .vpp-root .tab.on { color: #fff; }
+
+    .vpp-root .sec { display: grid; gap: 12px; animation: vppSecIn .26s cubic-bezier(.22,1,.36,1); }
+    @keyframes vppSecIn { from { opacity: 0; transform: translateY(7px); } }
+
+    .vpp-root label.f { display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+      font-size: 9.5px; color: var(--dim); font-weight: 700; letter-spacing: .75px; text-transform: uppercase; }
+    .vpp-root label.f .num { font-size: 10px; color: var(--accent); letter-spacing: 0;
+      font-variant-numeric: tabular-nums; text-transform: none; }
+    .vpp-root input[type=text], .vpp-root input[type=password] {
       background: rgba(0,0,0,.32); border: 1px solid var(--line); border-radius: 10px;
       color: var(--ink); padding: 9px 11px; font-size: 12px; outline: none; width: 100%;
-      font-family: inherit; transition: border-color .14s; }
-    .vpp-root input:focus { border-color: rgba(182,164,248,.55); }
-    .vpp-root .chk { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #dde1e9; cursor: pointer; }
-    .vpp-root .chk input { accent-color: #fff; width: 15px; height: 15px; flex: 0 0 auto; }
+      font-family: inherit; transition: border-color .14s, box-shadow .14s; }
+    .vpp-root input:focus { border-color: rgba(182,164,248,.55); box-shadow: 0 0 0 3px rgba(182,164,248,.12); }
+
+    .vpp-root .lockrow { display: flex; align-items: center; gap: 8px; padding: 9px 11px;
+      border-radius: 10px; border: 1px dashed var(--line-2); background: rgba(0,0,0,.22);
+      color: #ccd1dc; font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .vpp-root .lockrow svg { width: 12px; height: 12px; color: var(--accent); flex: 0 0 auto; }
+
+    .vpp-root input[type=range] { width: 100%; appearance: none; -webkit-appearance: none;
+      height: 22px; background: none; cursor: pointer; }
+    .vpp-root input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px;
+      background: linear-gradient(90deg, var(--accent) var(--p,0%), rgba(255,255,255,.13) var(--p,0%)); }
+    .vpp-root input[type=range]::-webkit-slider-thumb { appearance: none; -webkit-appearance: none;
+      width: 15px; height: 15px; margin-top: -5.5px; border-radius: 50%; background: #fff;
+      border: 0; box-shadow: 0 2px 8px rgba(0,0,0,.55);
+      transition: transform .16s cubic-bezier(.34,1.56,.64,1); }
+    .vpp-root input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.18); }
+    .vpp-root input[type=range]:active::-webkit-slider-thumb { transform: scale(.94); }
+    .vpp-root input[type=range]::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255,255,255,.13); }
+    .vpp-root input[type=range]::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--accent); }
+    .vpp-root input[type=range]::-moz-range-thumb { width: 15px; height: 15px; border: 0; border-radius: 50%;
+      background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.55); }
+
+    .vpp-root .chk { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #dde1e9;
+      cursor: pointer; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent;
+      transition: background .14s, border-color .14s; }
+    .vpp-root .chk:hover { background: var(--card); border-color: var(--line); }
+    .vpp-root .chk input { appearance: none; -webkit-appearance: none; width: 17px; height: 17px;
+      flex: 0 0 auto; border-radius: 5px; border: 1.5px solid var(--line-2); background: rgba(0,0,0,.35);
+      cursor: pointer; position: relative; transition: background .16s, border-color .16s; }
+    .vpp-root .chk input::after { content: ''; position: absolute; left: 4.5px; top: 1.5px; width: 5px; height: 9px;
+      border-right: 2px solid #0d0f16; border-bottom: 2px solid #0d0f16; transform: rotate(42deg) scale(.5);
+      opacity: 0; transition: opacity .16s, transform .2s cubic-bezier(.34,1.56,.64,1); }
+    .vpp-root .chk input:checked { background: #fff; border-color: #fff; }
+    .vpp-root .chk input:checked::after { opacity: 1; transform: rotate(42deg) scale(1); }
+
+    .vpp-root .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .vpp-root .seg button { display: grid; gap: 7px; justify-items: center; padding: 12px 8px;
+      border-radius: 12px; border: 1px solid var(--line); background: var(--card);
+      color: var(--dim); font: 600 11px/1 inherit; cursor: pointer;
+      transition: border-color .16s, background .16s, color .16s, transform .16s; }
+    .vpp-root .seg button:hover { transform: translateY(-1px); color: #fff; }
+    .vpp-root .seg button.on { border-color: rgba(182,164,248,.6); background: rgba(182,164,248,.13); color: #fff; }
+    .vpp-root .seg .sw { width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--line-2); }
+    .vpp-root .seg .sw.glass { background: linear-gradient(140deg, rgba(90,110,150,.55), rgba(20,24,34,.6));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+    .vpp-root .seg .sw.dark { background: #0f1116; box-shadow: inset 0 0 0 1px #262a34; }
+
     .vpp-root .hint { font-size: 10.5px; color: var(--faint); line-height: 1.55; }
     .vpp-root .hint a { color: #ccd1dc; }
+
+    /* ── dark theme ── */
+    .vpp-root.dark .wrap { background: #101218; -webkit-backdrop-filter: none; backdrop-filter: none;
+      border-color: #23262f; box-shadow: 0 26px 64px -26px rgba(0,0,0,.95); }
+    .vpp-root.dark header { background: #15171e; }
+    .vpp-root.dark footer { background: #14161c; }
+    .vpp-root.dark .step, .vpp-root.dark .opts, .vpp-root.dark .orb,
+    .vpp-root.dark .btn.ghost, .vpp-root.dark .send, .vpp-root.dark .ico, .vpp-root.dark .seg button,
+    .vpp-root.dark .tag, .vpp-root.dark .skel { background: #191c24; border-color: #262a34; }
+    .vpp-root.dark .val, .vpp-root.dark textarea, .vpp-root.dark input[type=text],
+    .vpp-root.dark input[type=password], .vpp-root.dark .tabs, .vpp-root.dark .lockrow { background: #0c0e13; }
+    .vpp-root.dark .btn.go { box-shadow: none; }
+
+    /* ── no motion ── */
+    .vpp-root.no-motion *, .vpp-root.no-motion *::before, .vpp-root.no-motion *::after {
+      animation: none !important; transition: none !important; }
 
     .vpp-root .mk { position: fixed; pointer-events: none; border-radius: 8px;
       border: 1.5px solid rgba(255,255,255,.95); background: rgba(182,164,248,.16);
@@ -335,32 +466,17 @@
     .vpp-root .mk.done { border-color: var(--ok); background: rgba(111,224,166,.16); }
     .vpp-root .mk.done span { background: var(--ok); }
 
-    .vpp-root .fab { position: fixed; right: 20px; bottom: 20px; width: 46px; height: 46px; border-radius: 14px;
-      background: rgba(255,255,255,.94); border: 1px solid rgba(255,255,255,.6); cursor: pointer;
-      display: grid; place-items: center; color: #0d0f16; z-index: 2147483645; pointer-events: auto;
-      box-shadow: 0 12px 30px -8px rgba(0,0,0,.75), inset 0 1px 0 rgba(255,255,255,.9);
-      transition: transform .16s, box-shadow .16s; }
-    .vpp-root .fab svg { width: 19px; height: 19px; }
-    .vpp-root .fab:hover { transform: translateY(-2px); box-shadow: 0 18px 38px -10px rgba(0,0,0,.85); }
-    .vpp-root .fab:active { transform: scale(.94); }
-
-    .vpp-root .auto { position: fixed; right: 25px; bottom: 78px; display: flex; align-items: center; gap: 9px;
-      padding: 9px 15px; border-radius: 999px; background: rgba(16,18,26,.86); color: #e9ecf2;
-      border: 1px solid var(--line-2); font: 600 12px/1 -apple-system, system-ui, sans-serif;
-      z-index: 2147483647; pointer-events: none;
-      box-shadow: 0 14px 34px -14px rgba(0,0,0,.95); }
-    .vpp-root .auto .spin { width: 13px; height: 13px; border-width: 2px; }
-    .vpp-root .auto svg { width: 13px; height: 13px; }
-    .vpp-root .auto.ok { border-color: rgba(111,224,166,.4); color: #b5f5d4; }
-    .vpp-root .auto.bad { border-color: rgba(247,139,139,.4); color: #ffb9b9; }
-    .vpp-root .auto.bare { background: none; border: 0; box-shadow: none; padding: 0; gap: 0; }
-    .vpp-root .auto.bare .spin { width: 19px; height: 19px; border: 2.5px solid rgba(255,255,255,.28);
-      border-top-color: #fff; filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
+    /* ── corner spinner: spinner only, no box ── */
+    .vpp-root .auto { position: fixed; right: 24px; bottom: 24px; display: flex;
+      align-items: center; justify-content: center; z-index: 2147483647; pointer-events: none;
+      background: none; border: 0; box-shadow: none; padding: 0; }
+    .vpp-root .auto .spin { width: 20px; height: 20px; border-width: 2.5px;
+      border-color: rgba(255,255,255,.24); border-top-color: #fff;
+      filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
 
     @media (prefers-reduced-motion: reduce) {
       .vpp-root .wrap, .vpp-root .step, .vpp-root .box, .vpp-root .mk, .vpp-root .skel::after,
-      .vpp-root .spin, .vpp-root .auto { animation: none !important; }
-      .vpp-root .btn, .vpp-root .ico, .vpp-root .send, .vpp-root .fab { transition-duration: .01ms !important; }
+      .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
     }
   `;
 
@@ -368,15 +484,14 @@
   const GLASS_CDN = 'https://cdn.jsdelivr.net/gh/naughtyduk/liquidGL@main/package/liquidGL.js';
   let glPromise = null;
 
-  function glassReady() { return typeof window.liquidGL === 'function'; }
+  const glassReady = () => typeof window.liquidGL === 'function';
 
   function glassByScript() {
     return new Promise((res, rej) => {
       if (glassReady()) return res(window.liquidGL);
       const s = document.createElement('script');
-      s.src = GLASS_CDN;
+      s.src = asURL(GLASS_CDN);
       s.async = true;
-      s.crossOrigin = 'anonymous';
       s.onload = () => glassReady() ? res(window.liquidGL) : rej(new Error('no global'));
       s.onerror = () => rej(new Error('script blocked'));
       (document.head || document.documentElement).appendChild(s);
@@ -389,7 +504,7 @@
     if (!r.ok) throw new Error('glass ' + r.status);
     let src = await r.text();
     src = src.replace(/^\s*export\s+default\s+[A-Za-z_$][\w$]*\s*;?\s*$/m, '');
-    eval(src + '\n//# sourceURL=liquidgl.js');
+    eval(asScript(src + '\n//# sourceURL=liquidgl.js'));
     if (!glassReady()) throw new Error('no global after eval');
     return window.liquidGL;
   }
@@ -402,27 +517,18 @@
   }
 
   async function ensureGlass() {
-    if (glassLens || glassBusy || !panel) return;
+    if (glassLens || glassBusy || !panel || cfg.theme !== 'glass') return;
     glassBusy = true;
     try {
       const lib = await loadGlass();
-      if (typeof lib !== 'function' || glassLens || !panel) return;
+      if (typeof lib !== 'function' || glassLens || !panel || cfg.theme !== 'glass') return;
       const lens = lib({
-        engine: 'auto',
-        snapshot: 'body',
-        target: '.vpp-glass',
-        zIndex: 2147483000,
-        resolution: 1.6,
-        refraction: 0.052,
-        aberration: 0.06,
-        bevelDepth: 0.15,
-        bevelWidth: 0.085,
-        frost: 3,
-        tint: 'rgba(9,11,18,0.44)',
-        shadow: true,
-        specular: true,
-        reveal: 'none',
-        magnify: 1
+        engine: 'auto', snapshot: 'body', target: '.vpp-glass',
+        zIndex: 2147483000, resolution: 1.6,
+        refraction: 0.052, aberration: 0.06,
+        bevelDepth: 0.15, bevelWidth: 0.085,
+        frost: 3, tint: 'rgba(9,11,18,0.44)',
+        shadow: true, specular: true, reveal: 'none', magnify: 1
       });
       if (!lens) return;
       glassLens = lens;
@@ -439,6 +545,41 @@
     if (!glassLens) return;
     try { glassLens.destroy?.(); } catch {}
     glassLens = null;
+    try { panel?.classList.remove('gl'); } catch {}
+  }
+
+  function applyTheme() {
+    if (!host) return;
+    host.classList.toggle('dark', cfg.theme === 'dark');
+    host.classList.toggle('no-motion', !cfg.motion);
+    if (cfg.theme === 'glass') setTimeout(ensureGlass, 60);
+    else dropGlass();
+  }
+
+  /* ═══════════════════════ placement ═══════════════════════ */
+  function placePanel() {
+    if (!panel || panel.style.display === 'none') return;
+    const w = panel.offsetWidth || 424;
+    const h = panel.offsetHeight || 420;
+    const maxL = Math.max(6, innerWidth - w - 6);
+    const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
+
+    let l = pos ? pos.left : innerWidth - w - 18;
+    let t = pos ? pos.top : 18;
+
+    l = Math.min(Math.max(6, l), maxL);
+    t = Math.min(Math.max(6, t), maxT);
+
+    panel.style.right = 'auto';
+    panel.style.left = l + 'px';
+    panel.style.top = t + 'px';
+    pos = { left: l, top: t };
+  }
+
+  function reveal() {
+    if (!panel) return;
+    panel.style.display = 'flex';
+    requestAnimationFrame(placePanel);
   }
 
   /* ═══════════════════════ dom utils ═══════════════════════ */
@@ -1770,6 +1911,7 @@
   const quizAdapter = {
     id: 'quiz', label: 'Live quiz', iconName: 'play', auto: true,
     pace: { before: 80, after: 100 },
+    paceFor() { return { before: 80, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
     note: 'One question at a time. Options are listed as "option" and a text answer box as "field". Answer, then advance if an advance control is listed.',
     scan() {
       idMap = new Map();
@@ -1993,6 +2135,7 @@ ${listing}`, lastImages);
     autoPill = document.createElement('div');
     autoPill.className = 'auto';
     autoPill.style.display = 'none';
+    setHTML(autoPill, '<div class="spin"></div>');
     host.appendChild(autoPill);
 
     root.getElementById('close').onclick = close;
@@ -2004,46 +2147,28 @@ ${listing}`, lastImages);
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(input.value.trim()); }
       if (e.key === 'Escape') { e.stopPropagation(); close(); }
     });
+    panel.addEventListener('pointermove', e => {
+      const b = e.target.closest?.('.btn');
+      if (!b) return;
+      const r = b.getBoundingClientRect();
+      b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+      b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+    });
     drag(panel.querySelector('header'), panel);
     document.documentElement.appendChild(host);
-    ensureLauncher();
+    applyTheme();
   }
 
   let pillTimer = 0;
-  function showAuto(msg, cls = '') {
+  function showAuto() {
     if (!autoPill) return;
     clearTimeout(pillTimer);
-    if (cfg.silentAnswers) {
-      autoPill.className = 'auto bare';
-      setHTML(autoPill, '<div class="spin"></div>');
-      autoPill.style.display = 'flex';
-      return;
-    }
-    autoPill.className = 'auto' + (cls ? ' ' + cls : '');
-    setHTML(autoPill, cls === 'ok' ? `${icon('check')} <span>${esc(msg)}</span>`
-      : cls === 'bad' ? `${icon('alert')} <span>${esc(msg)}</span>`
-      : `<div class="spin"></div><span>${esc(msg)}</span>`);
+    if (!autoPill.firstElementChild) setHTML(autoPill, '<div class="spin"></div>');
     autoPill.style.display = 'flex';
   }
   function hideAuto(delay = 0) {
     clearTimeout(pillTimer);
     pillTimer = setTimeout(() => { if (autoPill) autoPill.style.display = 'none'; }, delay);
-  }
-
-  function fab() {
-    if (!root || root.querySelector('.fab')) return;
-    const b = document.createElement('button');
-    b.className = 'fab'; b.title = 'Page Pilot (Ctrl+Alt+P) · auto: Ctrl+Alt+-';
-    setHTML(b, LOGO);
-    b.onclick = toggle;
-    host.appendChild(b);
-  }
-
-  function ensureLauncher() {
-    if (!root || !root.isConnected) return;
-    const has = root.querySelector('.fab');
-    if (cfg.launcher && !has) fab();
-    if (!cfg.launcher && has) has.remove();
   }
 
   function drag(handle, el) {
@@ -2058,12 +2183,20 @@ ${listing}`, lastImages);
     });
     handle.addEventListener('pointermove', e => {
       if (!on) return;
-      el.style.left = Math.max(0, Math.min(innerWidth - 140, ox + e.clientX - sx)) + 'px';
-      el.style.top = Math.max(0, Math.min(innerHeight - 70, oy + e.clientY - sy)) + 'px';
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const maxL = Math.max(6, innerWidth - w - 6);
+      const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
+      const l = Math.min(Math.max(6, ox + e.clientX - sx), maxL);
+      const t = Math.min(Math.max(6, oy + e.clientY - sy), maxT);
+      el.style.left = l + 'px';
+      el.style.top = t + 'px';
+      pos = { left: l, top: t };
     });
     handle.addEventListener('pointerup', e => {
       on = false; handle.classList.remove('drag');
       try { handle.releasePointerCapture(e.pointerId); } catch {}
+      placePanel();
+      savePos();
     });
   }
 
@@ -2083,10 +2216,8 @@ ${listing}`, lastImages);
   function open() {
     build();
     adapter = pickAdapter();
-    panel.style.display = 'flex';
+    reveal();
     root.getElementById('ctx').textContent = `Ctrl+Alt+P · ${adapter.label}`;
-    ensureLauncher();
-    setTimeout(ensureGlass, 40);
     if (!cfg.apiKey) return settings();
     if (!steps.length && !busy) welcome();
     input.focus();
@@ -2094,6 +2225,7 @@ ${listing}`, lastImages);
 
   function close() {
     if (host) panel.style.display = 'none';
+    savePos();
     abortAll();
     setBusy(false);
     clearMarks();
@@ -2113,7 +2245,6 @@ ${listing}`, lastImages);
   function setStatus(msg) {
     const el = body?.querySelector('#loadsub');
     if (el) setHTML(el, msg ? `${icon('clock')} ${esc(msg)}` : '');
-    if (autoPill && autoPill.style.display !== 'none' && msg) showAuto(msg);
   }
 
   function welcome() {
@@ -2137,46 +2268,188 @@ ${listing}`, lastImages);
   };
 
   /* ═══════════════════════ settings ═══════════════════════ */
+  let draft = null;
+
+  const TABS = [
+    ['main', 'Main'],
+    ['forms', 'Forms'],
+    ['wayground', 'Wayground'],
+    ['ui', 'UI']
+  ];
+
+  function slider(id, label, value, min, max, step, suffix) {
+    const pct = Math.round(((value - min) / (max - min)) * 100);
+    return `<label class="f">${label}<span class="num" id="${id}v">${value}${suffix}</span></label>
+      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" style="--p:${pct}%">`;
+  }
+
+  function sectionHTML(name) {
+    if (name === 'main') {
+      return `
+        <label class="f">Gemini API key</label>
+        <input type="password" id="k" placeholder="AIza…" value="${esc(draft.apiKey)}">
+        <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
+        <label class="f">Model<span class="num">locked</span></label>
+        <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
+        <div class="hint">Fixed for consistency. Busy or missing models fall through to flash-lite, then 2.0-flash.</div>
+        ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
+        <div class="hint">0 types instantly. Above 20 it types character by character.</div>
+        <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
+        <label class="chk"><input type="checkbox" id="i" ${draft.includeImages ? 'checked' : ''}> Send images (vision)</label>
+        <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second model review pass (2× requests)</label>`;
+    }
+
+    if (name === 'forms') {
+      return `
+        <label class="chk"><input type="checkbox" id="sa" ${draft.silentAnswers ? 'checked' : ''}> Silent answers — tint the correct ones grey, skip the chatter</label>
+        <div class="hint">Only the corner spinner shows, and nothing is submitted.</div>
+        <label class="chk"><input type="checkbox" id="as" ${draft.autoSubmit ? 'checked' : ''}> Auto-submit on Approve</label>
+        <div class="hint">Ctrl+Alt+- never submits. Only the Approve button can, and only when silent answers is off.</div>
+        <div class="hint" style="margin-top:4px">Multi-select questions are reconciled against the printed key after the run: only the listed options stay ticked, everything else is cleared.</div>`;
+    }
+
+    if (name === 'wayground') {
+      return `
+        <label class="chk"><input type="checkbox" id="a" ${draft.autoRounds ? 'checked' : ''}> Auto-advance through rounds</label>
+        <div class="hint">Answers, waits for the next question, answers again. Also covers Quizizz, Kahoot, Blooket, Gimkit and the rest.</div>
+        ${slider('qd', 'Pause after answering', draft.quizDelay, 0, 900, 20, ' ms')}
+        <div class="hint">Longer gives slow quizzes time to register the click before it moves on.</div>`;
+    }
+
+    return `
+      <label class="f">Appearance</label>
+      <div class="seg">
+        <button data-theme="glass" class="${draft.theme === 'glass' ? 'on' : ''}"><span class="sw glass"></span>Glass</button>
+        <button data-theme="dark" class="${draft.theme === 'dark' ? 'on' : ''}"><span class="sw dark"></span>Dark</button>
+      </div>
+      <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
+      <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
+      <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
+      <div class="hint">The panel remembers where you left it, on every site.</div>`;
+  }
+
+  function wireSection(name) {
+    const bind = (id, key, kind) => {
+      const el = body.querySelector('#' + id);
+      if (!el) return;
+      el.addEventListener(kind === 'check' ? 'change' : 'input', () => {
+        draft[key] = kind === 'check' ? el.checked : Number(el.value);
+        if (kind !== 'check') {
+          const v = body.querySelector('#' + id + 'v');
+          if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
+          el.style.setProperty('--p', Math.round((el.value / el.max) * 100) + '%');
+        }
+        if (key === 'motion') {
+          cfg.motion = draft.motion;
+          store.write(cfg);
+          applyTheme();
+        }
+      });
+    };
+
+    const text = (id, key) => {
+      const el = body.querySelector('#' + id);
+      if (el) el.addEventListener('input', () => { draft[key] = el.value; });
+    };
+
+    if (name === 'main') {
+      text('k', 'apiKey');
+      bind('s', 'typeSpeed', 'range');
+      bind('t', 'includeText', 'check');
+      bind('i', 'includeImages', 'check');
+      bind('r', 'review', 'check');
+    } else if (name === 'forms') {
+      bind('sa', 'silentAnswers', 'check');
+      bind('as', 'autoSubmit', 'check');
+    } else if (name === 'wayground') {
+      bind('a', 'autoRounds', 'check');
+      bind('qd', 'quizDelay', 'range');
+    } else {
+      bind('mo', 'motion', 'check');
+      body.querySelectorAll('[data-theme]').forEach(b => {
+        b.onclick = () => {
+          draft.theme = b.dataset.theme;
+          cfg.theme = draft.theme;
+          store.write(cfg);
+          applyTheme();
+          body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
+        };
+      });
+      const reset = body.querySelector('#reset');
+      if (reset) reset.onclick = () => {
+        const keepKey = draft.apiKey;
+        draft = { ...DEFAULTS, apiKey: keepKey };
+        cfg = { ...draft };
+        store.write(cfg);
+        applyTheme();
+        setTab('main');
+        toast('Settings reset');
+      };
+    }
+  }
+
+  let toastTimer = 0;
+  function toast(msg) {
+    if (!panel) return;
+    let t = panel.querySelector('.toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.className = 'toast';
+      t.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;' +
+        'padding:7px 14px;border-radius:999px;background:#fff;color:#0d0f16;font:600 11px/1 inherit;' +
+        'box-shadow:0 8px 24px rgba(0,0,0,.5);animation:vppStepIn .2s;pointer-events:none';
+      panel.appendChild(t);
+    }
+    t.textContent = msg;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.remove(), 1600);
+  }
+
+  function setTab(name) {
+    const tabs = [...body.querySelectorAll('.tab')];
+    const i = tabs.findIndex(t => t.dataset.tab === name);
+    if (i < 0) return;
+    tabs.forEach((t, k) => t.classList.toggle('on', k === i));
+    const bar = body.querySelector('.tabs');
+    if (bar) bar.style.setProperty('--i', i);
+    const old = body.querySelector('#sec');
+    const sec = document.createElement('div');
+    sec.className = 'sec';
+    sec.id = 'sec';
+    setHTML(sec, sectionHTML(name));
+    if (old) old.replaceWith(sec); else body.appendChild(sec);
+    wireSection(name);
+  }
+
   function settings() {
-    build(); panel.style.display = 'flex'; buttons(false);
-    setTimeout(ensureGlass, 40);
+    build(); reveal(); buttons(false);
+    draft = { ...cfg };
     setHTML(body, `
       <div class="set">
-        <label class="f">Gemini API key</label>
-        <input type="password" id="k" placeholder="AIza…" value="${esc(cfg.apiKey)}">
-        <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
-        <label class="f">Model</label>
-        <input type="text" id="m" value="${esc(cfg.model)}">
-        <div class="hint">gemini-2.5-pro solves diagram questions noticeably better than flash. Tried first; busy falls through to flash-lite then 2.0-flash.</div>
-        <label class="f">Typing speed (ms per char, 0 = instant)</label>
-        <input type="number" id="s" min="0" max="120" value="${cfg.typeSpeed}">
-        <label class="chk"><input type="checkbox" id="t" ${cfg.includeText ? 'checked' : ''}> Send page text as context</label>
-        <label class="chk"><input type="checkbox" id="i" ${cfg.includeImages ? 'checked' : ''}> Send images (vision)</label>
-        <label class="chk"><input type="checkbox" id="a" ${cfg.autoRounds ? 'checked' : ''}> Auto-advance quiz rounds</label>
-        <label class="chk"><input type="checkbox" id="r" ${cfg.review ? 'checked' : ''}> Second model review pass (2× requests)</label>
-        <label class="chk"><input type="checkbox" id="sa" ${cfg.silentAnswers ? 'checked' : ''}> Highlight answers on forms and docs (grey, no chatter)</label>
-        <label class="chk"><input type="checkbox" id="as" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit forms when finished (off while silent)</label>
-        <label class="chk"><input type="checkbox" id="l" ${cfg.launcher ? 'checked' : ''}> Show floating launcher</label>
+        <div class="tabs" style="--i:0">
+          ${TABS.map(([id, label], i) => `<button class="tab${i === 0 ? ' on' : ''}" data-tab="${id}">${label}</button>`).join('')}
+        </div>
+        <div class="sec" id="sec"></div>
         <div class="row">
           <button class="btn go" id="save">${icon('check')} Save</button>
           <button class="btn ghost" id="back">Back</button>
         </div>
       </div>`);
+
+    setHTML(body.querySelector('#sec'), sectionHTML('main'));
+    wireSection('main');
+    body.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
+
     body.querySelector('#back').onclick = () => steps.length ? render() : welcome();
     body.querySelector('#save').onclick = () => {
-      cfg.apiKey = body.querySelector('#k').value.trim();
-      cfg.model = body.querySelector('#m').value.trim() || DEFAULTS.model;
-      cfg.typeSpeed = Math.max(0, Math.min(120, Number(body.querySelector('#s').value) || 0));
-      cfg.includeText = body.querySelector('#t').checked;
-      cfg.includeImages = body.querySelector('#i').checked;
-      cfg.autoRounds = body.querySelector('#a').checked;
-      cfg.review = body.querySelector('#r').checked;
-      cfg.silentAnswers = body.querySelector('#sa').checked;
-      cfg.autoSubmit = body.querySelector('#as').checked;
-      cfg.launcher = body.querySelector('#l').checked;
+      cfg = { ...cfg, ...draft, model: MODEL };
+      cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
+      cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
+      cfg.apiKey = (cfg.apiKey || '').trim();
       store.write(cfg);
-      ensureLauncher();
-      steps.length ? render() : welcome();
+      applyTheme();
+      toast('Saved');
+      setTimeout(() => { steps.length ? render() : welcome(); }, 260);
     };
   }
 
@@ -2315,7 +2588,7 @@ GOOGLE DOCS FILL-IN-THE-BLANK — the important part:
   }
 
   function modelChain() {
-    return [...new Set([cfg.model, ...FALLBACK_MODELS].map(m => (m || '').trim()).filter(Boolean))];
+    return [...new Set([MODEL, ...FALLBACK_MODELS].filter(Boolean))];
   }
 
   function apiError(message, status, headers) {
@@ -2509,12 +2782,12 @@ GOOGLE DOCS FILL-IN-THE-BLANK — the important part:
     if (panel && panel.style.display !== 'none') {
       setHTML(body, `<div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
         <div class="hint" style="margin-top:10px">${busy503
-          ? 'It already retried and switched models. Give it a minute, then try again — or pick a lighter model in settings.'
-          : 'Check the API key, the model name, and that the key is allowed from a browser.'}</div>
+          ? 'It already retried and switched models. Give it a minute, then try again.'
+          : 'Check the API key and that it is allowed from a browser.'}</div>
         <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>`);
       body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
     }
-    showAuto(busy503 ? 'Service busy' : 'Failed', 'bad');
+    showAuto();
     hideAuto(5000);
   }
 
@@ -2622,7 +2895,7 @@ Return the corrected full plan, keeping every valid step.`;
     lastAutoPress = now;
 
     build();
-    if (!cfg.apiKey) { panel.style.display = 'flex'; setTimeout(ensureGlass, 40); return settings(); }
+    if (!cfg.apiKey) { reveal(); return settings(); }
 
     if (running) {
       cancelled = true;
@@ -2640,16 +2913,14 @@ Return the corrected full plan, keeping every valid step.`;
     let ok = 0, failed = 0, blanks = 0, round = 0, halted = '';
 
     try {
-      showAuto('Reading the page…');
+      showAuto();
       const snap = await scanAll();
       if (id !== runSeq) return;
 
-      showAuto('Working out the answers…');
       let p = await callModel(ctxFor(snap, goalFor()), snap.images);
       if (id !== runSeq) return;
 
       if (cfg.review && !adapter.auto) {
-        showAuto('Double-checking every answer…');
         try { p = await callModel(REVIEW(ctxFor(snap, goalFor()), p), snap.images); }
         catch (e) { if (cancelled) throw e; }
         if (id !== runSeq) return;
@@ -2668,12 +2939,10 @@ Return the corrected full plan, keeping every valid step.`;
       if (auto) {
         while (!cancelled && id === runSeq && round < 200 && performance.now() < deadline) {
           round++;
-          showAuto(`Question ${round} · answering…`);
           const r = await executePlan(done);
           ok += r.ok; failed += r.failed; blanks += r.blanks;
           if (cancelled || id !== runSeq) break;
 
-          showAuto('Waiting for the next question…');
           let moved = false;
           try {
             moved = await waitForNextQuestion(sig, 3500);
@@ -2716,7 +2985,6 @@ Return the corrected full plan, keeping every valid step.`;
         }
       } else {
         for (let pass = 0; pass < 4 && !cancelled && id === runSeq && performance.now() < deadline; pass++) {
-          showAuto(pass === 0 ? 'Placing answers…' : 'Filling what is left…');
           const r = await executePlan(done);
           ok += r.ok; failed += r.failed; blanks += r.blanks;
           if (!adapter.blocks || cancelled || id !== runSeq) break;
@@ -2726,7 +2994,6 @@ Return the corrected full plan, keeping every valid step.`;
           const blanked = steps.filter(s => s.blank && s.id);
           if (!left.length && !blanked.length) break;
 
-          showAuto('Checking for blanks…');
           if (left.length) { try { await topUp(ctxFor(snap, 'Answer the remaining questions.')); } catch {} }
           if (blanked.length) {
             try {
@@ -2761,20 +3028,15 @@ Give a real answer for each using its question wording, option text and diagram.
         else tintAnswers();
       }
 
-      if (adapter.blocks && !adapter.keepSubmit && cfg.autoSubmit && !cfg.silentAnswers && !cancelled) {
-        showAuto('Submitting…');
-        try { await autoSubmit(); } catch {}
-      }
-
       const cov = answered();
       const left = cov ? cov.left : 0;
-      if (halted && !ok) showAuto('Nothing to answer', 'bad');
-      else showAuto(left ? `${ok} placed · ${left} left` : `Done · ${ok} placed`, left ? 'bad' : 'ok');
-      hideAuto(4500);
+      showAuto();
+      if (!left && !halted) hideAuto(1200);
+      else hideAuto(4000);
     } catch (e) {
       if (id !== runSeq) return;
       if (!cancelled) showError(e);
-      else { showAuto('Stopped', 'bad'); hideAuto(3000); }
+      else hideAuto(600);
     } finally {
       if (id === runSeq) {
         running = false;
@@ -2925,7 +3187,7 @@ Give a real answer for each using its question wording, option text and diagram.
         <label class="chk"><input type="checkbox" id="opt-silent" ${cfg.silentAnswers ? 'checked' : ''}> ${adapter.id === 'docs'
           ? 'Highlight the answers in the document — grey tint, no chatter'
           : 'Silent answers — tint the correct ones grey, skip the chatter'}</label>
-        ${adapter.blocks && !adapter.keepSubmit ? `<label class="chk"><input type="checkbox" id="opt-submit" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit the form when finished${cfg.silentAnswers ? ' (paused while silent)' : ''}</label>` : ''}
+        ${adapter.blocks && !adapter.keepSubmit ? `<label class="chk"><input type="checkbox" id="opt-submit" ${cfg.autoSubmit ? 'checked' : ''}> Auto-submit when this run is approved${cfg.silentAnswers ? ' (paused while silent)' : ''}</label>` : ''}
       </div>`;
     }
 
@@ -3315,7 +3577,7 @@ Answer each one using the question wording, its option texts and its diagram. Re
   }
 
   async function executePlan(done = new Set()) {
-    const pace = adapter.pace || { before: 90, after: 100 };
+    const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 90, after: 100 });
     let ok = 0, failed = 0, blanks = 0;
 
     for (let i = 0; i < steps.length; i++) {
@@ -3544,7 +3806,6 @@ Answer each one using the question wording, its option texts and its diagram. Re
         }
       } catch {}
     }
-    ensureLauncher();
   }
 
   /* ═══════════════════════ boot ═══════════════════════ */
@@ -3557,7 +3818,11 @@ Answer each one using the question wording, its option texts and its diagram. Re
   }).observe(document.documentElement, { childList: true, subtree: true });
 
   addEventListener('scroll', () => { if (marks.length) trackMarks(); }, { passive: true });
-  addEventListener('resize', () => { if (marks.length) positionMarks(); });
+  addEventListener('resize', () => {
+    if (marks.length) positionMarks();
+    placePanel();
+    savePos();
+  });
 
   setInterval(() => {
     if (!busy || running) return;
@@ -3572,6 +3837,6 @@ Answer each one using the question wording, its option texts and its diagram. Re
 
   build();
   panel.style.display = 'none';
-  ensureLauncher();
+  applyTheme();
   console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a4f8;font-weight:700');
 })();
