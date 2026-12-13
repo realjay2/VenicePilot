@@ -110,7 +110,7 @@ gstore.subscribe?.((key, value) => {
       if (settingsOpen && body) {
         const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion' };
         for (const [id, keyName] of Object.entries(fields)) {
-          const el = body.querySelector('#' + id);
+          const el = settingsBody?.querySelector('#' + id) || body?.querySelector('#' + id);
           if (!el || document.activeElement === el) continue;
           if (el.type === 'checkbox') el.checked = !!cfg[keyName]; else el.value = cfg[keyName] ?? '';
         }
@@ -196,6 +196,7 @@ function uiEvent(target, type, { x = 0, y = 0, buttons = 0, pointer = false } = 
 
 const LUCIDE = {
   sparkles: `<path d="m12 3 1.9 4.7 4.7 1.9-4.7 1.9L12 16.2l-1.9-4.7L5.4 9.6l4.7-1.9Z"/><path d="M19 15v4M21 17h-4M5 3v3M6.5 4.5h-3"/>`,
+  menu: `<path d="M4 6h16M4 12h16M4 18h16"/>`,
   search: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`,
   x: `<path d="M18 6 6 18M6 6l12 12"/>`,
   check: `<path d="M20 6 9 17l-5-5"/>`,
@@ -230,6 +231,7 @@ const LOGO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 
 /* ═══════════════════════ state ═══════════════════════ */
 let host, root, panel, body, input, autoPill;
+let settingsDrawer, settingsBody;
 let running = false, cancelled = false, busy = false, busySince = 0;
 let runSeq = 0, lastAutoPress = 0;
 let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
@@ -295,6 +297,32 @@ const CSS = `
   scrollbar-color: var(--line-2) transparent; }
 .vpp-root .scroll::-webkit-scrollbar { width: 8px; }
 .vpp-root .scroll::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 8px; }
+
+.vpp-root .settings-drawer {
+  position: absolute; inset: 0 0 0 auto; width: 100%; z-index: 2147483050;
+  display: flex; flex-direction: column; pointer-events: auto;
+  background: rgba(18,20,28,.985);
+  border-left: 1px solid var(--line-2);
+  box-shadow: -24px 0 48px rgba(0,0,0,.42);
+  transform: translateX(104%);
+  visibility: hidden;
+  transition: transform .28s cubic-bezier(.22,1,.36,1), visibility 0s linear .28s;
+}
+.vpp-root .settings-drawer.open {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform .28s cubic-bezier(.22,1,.36,1), visibility 0s;
+}
+.vpp-root .settings-head {
+  height: 62px; flex: 0 0 62px; display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-bottom: 1px solid var(--line);
+  background: rgba(255,255,255,.045);
+}
+.vpp-root .settings-head b { flex: 1; font-size: 14px; letter-spacing: -.01em; }
+.vpp-root .settings-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px;
+  scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.vpp-root .settings-foot { flex: 0 0 auto; padding: 10px; border-top: 1px solid var(--line);
+  background: rgba(255,255,255,.04); }
 
 .vpp-root .meta { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 11px; }
 .vpp-root .tag { font-size: 10px; padding: 3px 9px; border-radius: 999px; display: inline-flex;
@@ -2325,7 +2353,7 @@ function build() {
     <header>
       <div class="mark">${LOGO}</div>
       <div class="hd"><b>Page Pilot</b><span id="ctx">v${APP_VERSION} · Ctrl+Alt+P · Esc closes</span></div>
-      <button class="ico" id="gear" title="Settings">${icon('settings')}</button>
+      <button class="ico" id="gear" title="Open settings" aria-label="Open settings">${icon('menu')}</button>
       <button class="ico" id="close" title="Close">${icon('x')}</button>
     </header>
     <div class="scroll" id="body"></div>
@@ -2338,9 +2366,19 @@ function build() {
         <textarea id="input" placeholder="Or describe the task… (Ctrl+Enter)"></textarea>
         <button class="send" id="send" title="Send">${icon('send')}</button>
       </div>
-    </footer>`);
+    </footer>
+    <aside class="settings-drawer" id="settingsDrawer" aria-label="Settings">
+      <div class="settings-head"><b>Settings</b><button class="ico" id="settingsClose" title="Close settings" aria-label="Close settings">${icon('x')}</button></div>
+      <div class="settings-scroll" id="settingsBody"></div>
+      <div class="settings-foot"><div class="row">
+        <button class="btn go" id="settingsSave">${icon('check')} Save</button>
+        <button class="btn ghost" id="settingsBack">Back</button>
+      </div></div>
+    </aside>`);
   host.appendChild(panel);
   body = root.getElementById('body'); input = root.getElementById('input');
+  settingsDrawer = root.getElementById('settingsDrawer');
+  settingsBody = root.getElementById('settingsBody');
 
   autoPill = document.createElement('div');
   autoPill.className = 'auto';
@@ -2350,12 +2388,14 @@ function build() {
 
   root.getElementById('close').onclick = close;
   root.getElementById('gear').onclick = settings;
+  root.getElementById('settingsClose').onclick = closeSettings;
+  root.getElementById('settingsBack').onclick = closeSettings;
   root.getElementById('approve').onclick = approve;
   root.getElementById('deny').onclick = deny;
   root.getElementById('send').onclick = () => ask(input.value.trim());
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ask(input.value.trim()); }
-    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'Escape') { e.stopPropagation(); settingsOpen ? closeSettings() : close(); }
   });
   panel.addEventListener('pointermove', e => {
     const b = e.target.closest?.('.btn');
@@ -2436,6 +2476,8 @@ function open() {
 
 function close() {
   if (host) panel.style.display = 'none';
+  if (settingsDrawer) settingsDrawer.classList.remove('open');
+  settingsOpen = false;
   dropGlass();
   savePos();
   abortAll();
@@ -2540,12 +2582,12 @@ function sectionHTML(name) {
 
 function wireSection(name) {
   const bind = (id, key, kind) => {
-    const el = body.querySelector('#' + id);
+    const el = settingsBody?.querySelector('#' + id);
     if (!el) return;
     el.addEventListener(kind === 'check' ? 'change' : 'input', () => {
       draft[key] = kind === 'check' ? el.checked : Number(el.value);
       if (kind !== 'check') {
-        const v = body.querySelector('#' + id + 'v');
+        const v = settingsBody?.querySelector('#' + id + 'v');
         if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
         el.style.setProperty('--p', Math.round(((el.value - el.min) / (el.max - el.min)) * 100) + '%');
       }
@@ -2558,7 +2600,7 @@ function wireSection(name) {
   };
 
   const text = (id, key) => {
-    const el = body.querySelector('#' + id);
+    const el = settingsBody?.querySelector('#' + id);
     if (el) el.addEventListener('input', () => { draft[key] = el.value; });
   };
 
@@ -2576,16 +2618,16 @@ function wireSection(name) {
     bind('qd', 'quizDelay', 'range');
   } else {
     bind('mo', 'motion', 'check');
-    body.querySelectorAll('[data-theme]').forEach(b => {
+    settingsBody?.querySelectorAll('[data-theme]').forEach(b => {
       b.onclick = () => {
         draft.theme = b.dataset.theme;
         cfg.theme = draft.theme;
         store.write(cfg);
         applyTheme();
-        body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
+        settingsBody?.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b));
       };
     });
-    const reset = body.querySelector('#reset');
+    const reset = settingsBody?.querySelector('#reset');
     if (reset) reset.onclick = () => {
       const keepKey = draft.apiKey;
       draft = { ...DEFAULTS, apiKey: keepKey };
@@ -2601,14 +2643,15 @@ function wireSection(name) {
 let toastTimer = 0;
 function toast(msg) {
   if (!panel) return;
-  let t = panel.querySelector('.toast');
+  const toastHost = settingsOpen && settingsDrawer ? settingsDrawer : panel;
+  let t = toastHost.querySelector('.toast');
   if (!t) {
     t = document.createElement('div');
     t.className = 'toast';
     t.style.cssText = 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;' +
       'padding:7px 14px;border-radius:999px;background:#fff;color:#0d0f16;font:600 11px/1 inherit;' +
       'box-shadow:0 8px 24px rgba(0,0,0,.5);animation:vppStepIn .2s;pointer-events:none';
-    panel.appendChild(t);
+    toastHost.appendChild(t);
   }
   t.textContent = msg;
   clearTimeout(toastTimer);
@@ -2616,18 +2659,18 @@ function toast(msg) {
 }
 
 function setTab(name) {
-  const tabs = [...body.querySelectorAll('.tab')];
+  const tabs = [...(settingsBody?.querySelectorAll('.tab') || [])];
   const i = tabs.findIndex(t => t.dataset.tab === name);
   if (i < 0) return;
   tabs.forEach((t, k) => t.classList.toggle('on', k === i));
-  const bar = body.querySelector('.tabs');
+  const bar = settingsBody?.querySelector('.tabs');
   if (bar) bar.style.setProperty('--i', i);
-  const old = body.querySelector('#sec');
+  const old = settingsBody?.querySelector('#sec');
   const sec = document.createElement('div');
   sec.className = 'sec';
   sec.id = 'sec';
   setHTML(sec, sectionHTML(name));
-  if (old) old.replaceWith(sec); else body.appendChild(sec);
+  if (old) old.replaceWith(sec); else settingsBody?.appendChild(sec);
   wireSection(name);
 }
 
@@ -2635,24 +2678,20 @@ function settings() {
   build(); reveal(); buttons(false);
   settingsOpen = true;
   draft = { ...cfg };
-  setHTML(body, `
+  setHTML(settingsBody, `
     <div class="set">
       <div class="tabs" style="--i:0">
         ${TABS.map(([id, label], i) => `<button class="tab${i === 0 ? ' on' : ''}" data-tab="${id}">${label}</button>`).join('')}
       </div>
       <div class="sec" id="sec"></div>
-      <div class="row">
-        <button class="btn go" id="save">${icon('check')} Save</button>
-        <button class="btn ghost" id="back">Back</button>
-      </div>
     </div>`);
 
-  setHTML(body.querySelector('#sec'), sectionHTML('main'));
+  setHTML(settingsBody.querySelector('#sec'), sectionHTML('main'));
   wireSection('main');
-  body.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
+  settingsBody.querySelectorAll('.tab').forEach(t => { t.onclick = () => setTab(t.dataset.tab); });
+  settingsDrawer.classList.add('open');
 
-  body.querySelector('#back').onclick = () => { settingsOpen = false; steps.length ? render() : welcome(); };
-  body.querySelector('#save').onclick = () => {
+  root.getElementById('settingsSave').onclick = () => {
     cfg = { ...cfg, ...draft, model: MODEL };
     settingsOpen = false;
     cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
@@ -2662,8 +2701,14 @@ function settings() {
     draft = { ...cfg };
     applyTheme();
     toast('Saved');
-    setTimeout(() => { steps.length ? render() : welcome(); }, 260);
+    closeSettings(false);
+    if (!steps.length && !busy) welcome();
   };
+}
+
+function closeSettings(restore = true) {
+  settingsOpen = false;
+  if (settingsDrawer) settingsDrawer.classList.remove('open');
 }
 
 /* ═══════════════════════ model ═══════════════════════ */
@@ -4085,7 +4130,9 @@ function onKey(e) {
     toggle();
     return;
   }
-  if (e.key === 'Escape' && host && panel && panel.style.display !== 'none' && document.activeElement !== input) close();
+  if (e.key === 'Escape' && host && panel && panel.style.display !== 'none' && document.activeElement !== input) {
+    settingsOpen ? closeSettings() : close();
+  }
 }
 
 function bindDoc(doc) {
