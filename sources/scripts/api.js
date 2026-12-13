@@ -583,6 +583,12 @@ const CSS = `
 .vpp-root .mk { border-radius:6px; }
 .vpp-root .mk span { border-radius:5px; }
 .vpp-root .auto { border-radius:0; }
+.vpp-root .wrap.gl {
+  background:rgba(0,0,0,.32);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  border-color:rgba(255,255,255,.16);
+}
 @media (max-width:520px) { .vpp-root .wrap { border-radius:12px; } }
 `;
 
@@ -636,12 +642,16 @@ async function ensureGlass() {
     if (typeof lib !== 'function' || glassLens || epoch !== glassEpoch ||
         !panel || cfg.theme !== 'glass' || panel.style.display === 'none') return;
     const lens = lib({
-      engine: 'auto', snapshot: 'body', target: '.vpp-glass',
-      zIndex: 2147483000, resolution: 1.6,
-      refraction: 0.052, aberration: 0.06,
-      bevelDepth: 0.15, bevelWidth: 0.085,
-      frost: 3, tint: 'rgba(9,11,18,0.44)',
-      shadow: true, specular: true, reveal: 'none', magnify: 1
+      target: '.vpp-glass', snapshot: 'body', resolution: 2,
+      engine: 'auto', zIndex: 2147483000,
+      refraction: 0.007, aberration: 0,
+      bevelDepth: 0.084, bevelWidth: 0.108,
+      frost: 4.2, shadow: false, specular: true,
+      reveal: 'none', tilt: true, tiltFactor: 5, tiltEase: 1000,
+      draggable: false, interaction: 'fluid',
+      interactionStrength: 0.5, interactionRadius: 0.64,
+      interactionViscosity: 0.5, magnify: 1.3,
+      tint: 'rgba(0,0,0,0.32)'
     });
     if (!lens || epoch !== glassEpoch || !panel || cfg.theme !== 'glass' ||
         panel.style.display === 'none') {
