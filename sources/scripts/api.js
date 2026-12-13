@@ -231,7 +231,7 @@ let running = false, cancelled = false, busy = false, busySince = 0;
 let runSeq = 0, lastAutoPress = 0;
 let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
 let markRaf = 0, sig = '', lastImages = [], softNote = '', tinted = [], docLen = 0;
-let glassLens = null, glassBusy = false;
+let glassLens = null, glassBusy = false, glassWanted = false, glassEpoch = 0;
 let draft = null;
 const activeAborts = new Set();
 
@@ -559,6 +559,31 @@ const CSS = `
   .vpp-root .wrap, .vpp-root .step, .vpp-root .box, .vpp-root .mk, .vpp-root .skel::after,
   .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
 }
+
+/* clean, compact surfaces */
+.vpp-root .wrap { border-radius:14px; }
+.vpp-root header { border-radius:0; }
+.vpp-root .mark { border-radius:7px; }
+.vpp-root .ico { border-radius:7px; }
+.vpp-root .tag { border-radius:6px; }
+.vpp-root .opts, .vpp-root .step, .vpp-root .box { border-radius:8px; }
+.vpp-root .step .n { border-radius:6px; }
+.vpp-root .val { border-radius:6px; }
+.vpp-root .orb { border-radius:12px; }
+.vpp-root .btn { border-radius:8px; }
+.vpp-root textarea, .vpp-root input[type=text], .vpp-root input[type=password],
+.vpp-root .send, .vpp-root .tabs, .vpp-root .lockrow { border-radius:8px; }
+.vpp-root .tab { border-radius:6px; }
+.vpp-root .tabs::before { border-radius:7px; }
+.vpp-root .chk { border-radius:7px; }
+.vpp-root .chk input { border-radius:4px; }
+.vpp-root .seg button { border-radius:8px; }
+.vpp-root .seg .sw { border-radius:6px; }
+.vpp-root .skel { border-radius:4px; }
+.vpp-root .mk { border-radius:6px; }
+.vpp-root .mk span { border-radius:5px; }
+.vpp-root .auto { border-radius:0; }
+@media (max-width:520px) { .vpp-root .wrap { border-radius:12px; } }
 `;
 
 /* ═══════════════════════ glass ═══════════════════════ */
@@ -598,11 +623,18 @@ function loadGlass() {
 }
 
 async function ensureGlass() {
-  if (glassLens || glassBusy || !panel || cfg.theme !== 'glass') return;
+  if (!panel || cfg.theme !== 'glass' || panel.style.display === 'none') {
+    glassWanted = false;
+    return;
+  }
+  glassWanted = true;
+  if (glassLens || glassBusy) return;
   glassBusy = true;
+  const epoch = ++glassEpoch;
   try {
     const lib = await loadGlass();
-    if (typeof lib !== 'function' || glassLens || !panel || cfg.theme !== 'glass') return;
+    if (typeof lib !== 'function' || glassLens || epoch !== glassEpoch ||
+        !panel || cfg.theme !== 'glass' || panel.style.display === 'none') return;
     const lens = lib({
       engine: 'auto', snapshot: 'body', target: '.vpp-glass',
       zIndex: 2147483000, resolution: 1.6,
@@ -611,7 +643,11 @@ async function ensureGlass() {
       frost: 3, tint: 'rgba(9,11,18,0.44)',
       shadow: true, specular: true, reveal: 'none', magnify: 1
     });
-    if (!lens) return;
+    if (!lens || epoch !== glassEpoch || !panel || cfg.theme !== 'glass' ||
+        panel.style.display === 'none') {
+      try { lens?.destroy?.(); } catch {}
+      return;
+    }
     glassLens = lens;
     panel.classList.add('gl');
     setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 240);
@@ -619,13 +655,20 @@ async function ensureGlass() {
     glassLens = null;
   } finally {
     glassBusy = false;
+    if (glassWanted && cfg.theme === 'glass' && panel &&
+        panel.style.display !== 'none' && !glassLens) {
+      setTimeout(ensureGlass, 0);
+    }
   }
 }
 
 function dropGlass() {
-  if (!glassLens) return;
-  try { glassLens.destroy?.(); } catch {}
-  glassLens = null;
+  glassWanted = false;
+  glassEpoch++;
+  if (glassLens) {
+    try { glassLens.destroy?.(); } catch {}
+    glassLens = null;
+  }
   try { panel?.classList.remove('gl'); } catch {}
 }
 
@@ -633,8 +676,12 @@ function applyTheme() {
   if (!host) return;
   host.classList.toggle('dark', cfg.theme === 'dark');
   host.classList.toggle('no-motion', !cfg.motion);
-  if (cfg.theme === 'glass') setTimeout(ensureGlass, 60);
-  else dropGlass();
+  if (cfg.theme === 'glass') {
+    glassWanted = true;
+    setTimeout(ensureGlass, 60);
+  } else {
+    dropGlass();
+  }
 }
 
 /* ═══════════════════════ placement ═══════════════════════ */
@@ -2298,6 +2345,7 @@ function open() {
   build();
   adapter = pickAdapter();
   reveal();
+  applyTheme();
   root.getElementById('ctx').textContent = `Ctrl+Alt+P · ${adapter.label}`;
   if (!cfg.apiKey) return settings();
   if (!steps.length && !busy) welcome();
@@ -2306,6 +2354,7 @@ function open() {
 
 function close() {
   if (host) panel.style.display = 'none';
+  dropGlass();
   savePos();
   abortAll();
   setBusy(false);
@@ -3040,6 +3089,8 @@ async function autoRun() {
   lastAutoPress = now;
 
   build();
+  if (panel && panel.style.display !== 'none') panel.style.display = 'none';
+  if (autoPill) autoPill.title = '';
   if (!cfg.apiKey) {
     showAuto();
     if (autoPill) autoPill.title = 'API key required — press Ctrl+Alt+P to open settings';
@@ -3941,6 +3992,7 @@ function deny() {
 
 /* ═══════════════════════ hotkeys ═══════════════════════ */
 function onKey(e) {
+  if (e.repeat) return;
   if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
     autoRun();
