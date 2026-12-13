@@ -587,7 +587,7 @@ const CSS = `
 `;
 
 /* ═══════════════════════ glass ═══════════════════════ */
-const GLASS_CDN = 'https://cdn.jsdelivr.net/gh/naughtyduk/liquidGL@main/package/liquidGL.js';
+const GLASS_CDN = 'https://raw.githubusercontent.com/naughtyduk/liquidGL/main/scripts/liquidGL.js';
 let glPromise = null;
 
 const glassReady = () => typeof window.liquidGL === 'function';
