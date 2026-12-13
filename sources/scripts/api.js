@@ -265,7 +265,7 @@ const CSS = `
 .vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
 
 .vpp-root .wrap {
-  position: fixed; top: 12px; right: 12px; width: 360px;
+  position: fixed; top: 12px; right: 12px; width: clamp(320px, 28vw, 360px);
   height: min(620px, calc(100vh - 24px)); max-height: calc(100vh - 24px); display: flex; flex-direction: column;
   border-radius: 14px; overflow: hidden; color: var(--ink);
   background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
@@ -621,7 +621,8 @@ const CSS = `
 .vpp-root .auto .spin { width:22px; height:22px; border-color:rgba(155,176,255,.25); border-top-color:#aebfff;
   filter:drop-shadow(0 0 10px rgba(124,156,255,.55)); }
 .vpp-root.dark .wrap { background:#101218; border-color:rgba(169,190,255,.16); }
-@media (max-width:520px) { .vpp-root .wrap { width:min(94vw,424px); max-height:88vh; border-radius:17px; } }
+@media (max-width:900px) { .vpp-root .wrap { width:clamp(300px, 42vw, 360px); } }
+@media (max-width:520px) { .vpp-root .wrap { width:calc(100vw - 24px); max-width:360px; max-height:calc(100vh - 24px); border-radius:17px; } }
 @media (prefers-reduced-motion: reduce) {
   .vpp-root .wrap, .vpp-root .step, .vpp-root .box, .vpp-root .mk, .vpp-root .skel::after,
   .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
@@ -847,7 +848,10 @@ async function checkForUpdate(manual = false) {
 /* ═══════════════════════ placement ═══════════════════════ */
 function placePanel() {
   if (!panel || panel.style.display === 'none' || draggingPanel) return;
-  const w = innerWidth <= 520 ? innerWidth - 24 : 360;
+  let w;
+  if (innerWidth <= 520) w = Math.min(360, innerWidth - 24);
+  else if (innerWidth <= 900) w = Math.min(360, Math.max(300, innerWidth * 0.42));
+  else w = Math.min(360, Math.max(320, innerWidth * 0.28));
   const h = Math.min(620, innerHeight - 24);
   panel.style.width = w + 'px';
   panel.style.height = h + 'px';
@@ -2055,8 +2059,32 @@ function questionTitle(block) {
 }
 
 function answerKey(block) {
+  if (block) {
+    const marked = [];
+    for (const el of block.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]')) {
+      let label = el.closest('label');
+      if (!label) label = el.closest('[role=radio], [role=checkbox]')?.closest('label');
+      if (!label) {
+        const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+        for (const id of ids) {
+          const described = block.ownerDocument?.getElementById(id);
+          if (described?.getAttribute('aria-label') === 'Correct') {
+            label = el.parentElement;
+            break;
+          }
+        }
+      }
+      const isMarkedCorrect = !!label?.querySelector('[aria-label="Correct"]')
+        || el.getAttribute('aria-label') === 'Correct';
+      if (!isMarkedCorrect) continue;
+      const text = norm(optionText(el));
+      if (text && !marked.includes(text)) marked.push(text);
+    }
+    if (marked.length) return marked;
+  }
+
   const lines = (block?.innerText || '').split('\n').map(x => x.trim());
-  const i = lines.findIndex(x => /^correct answers?\s*:?$/i.test(x.replace(/[\s.:]+$/, '')));
+  const i = lines.findIndex(x => /^(?:correct answers?|correct answer|the correct answer(?: is)?)\s*:?\s*$/i.test(x.replace(/[\s]+$/, '')));
   if (i < 0) return [];
   const multi = /answers/i.test(lines[i]);
   const out = [];
@@ -2072,7 +2100,9 @@ function answerKey(block) {
 
 function choiceControls(block) {
   const map = new Map();
-  const raw = [...block.querySelectorAll('input[type=checkbox], [role=checkbox]')].filter(visible);
+  const raw = [...block.querySelectorAll(
+    'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]'
+  )].filter(visible);
   for (const el of raw) {
     const k = norm(optionText(el));
     if (!k) continue;
@@ -3468,10 +3498,11 @@ Give a real answer for each using its question wording, option text and diagram.
 function reconcileFormsAnswerKey() {
   if (adapter?.id !== 'forms') return;
 
-  const replacement = [];
   for (const b of document.querySelectorAll(Q_BLOCK)) {
-    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
-    if (boxes.length < 2) continue;
+    const choices = b.querySelectorAll(
+      'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]'
+    );
+    if (choices.length < 2) continue;
 
     const key = answerKey(b).map(norm).filter(Boolean);
     if (!key.length) continue;
@@ -3501,9 +3532,8 @@ function reconcileFormsAnswerKey() {
     if (!desired.size) continue;
 
     const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
-    const preserve = steps.filter(s => !blockIds.has(String(s.id)));
-    steps = preserve;
-
+    const outsideBlock = steps.filter(s => !blockIds.has(String(s.id)));
+    const replacement = [];
     for (const el of desired) {
       let id = null;
       for (const [candidate, candidateEl] of idMap) {
@@ -3515,11 +3545,10 @@ function reconcileFormsAnswerKey() {
         id,
         value: 'true',
         label: optionText(el),
-        why: 'from printed answer key'
+        why: 'from Google Forms correct marker'
       });
     }
-
-    steps = [...steps, ...replacement.splice(0)];
+    steps = [...outsideBlock, ...replacement];
   }
 
   steps.sort((a, b) => {
