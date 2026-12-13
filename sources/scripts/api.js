@@ -67,7 +67,7 @@ if (!gstore.shared) {
 /* ═══════════════════════ config ═══════════════════════ */
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
-const MODEL = 'gemini-3.5-flash-lite';
+const MODEL = 'gemini-4-hydrogen';
 const APP_VERSION = '1.0.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
@@ -2699,7 +2699,7 @@ function sectionHTML(name) {
       <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
       <label class="f">Model<span class="num">locked</span></label>
       <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
-      <div class="hint">Fixed for consistency. Busy or missing models fall through to flash-lite, then 2.0-flash.</div>
+      <div class="hint">Fixed to Gemini 4 Hydrogen. Busy or missing models fall through to Flash, then 2.0 Flash.</div>
       ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
@@ -3072,7 +3072,12 @@ If you do emit an insert step for a gap line, the sentence is matched and conver
 If a document image is attached, read it — it is part of the content.`;
 
 /* ── rate limiting: pacing, backoff, model fallback ── */
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const FALLBACK_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash'
+];
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const MIN_GAP = 550;
 let lastRequestAt = 0;
@@ -3658,8 +3663,10 @@ function reconcileFormsAnswerKey() {
 
 async function enforceMulti() {
   for (const b of document.querySelectorAll(Q_BLOCK)) {
-    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
-    if (boxes.length < 2) continue;
+    const choices = b.querySelectorAll(
+      'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]'
+    );
+    if (choices.length < 2) continue;
     const key = answerKey(b).map(norm).filter(Boolean);
     if (!key.length) continue;
 
@@ -3691,6 +3698,8 @@ async function enforceMulti() {
     for (const el of map.values()) {
       if (cancelled) return;
       const should = desired.has(el);
+      const radio = el.type === 'radio' || el.getAttribute?.('role') === 'radio';
+      if (radio && !should) continue;
       if (isOn(el) === should) continue;
       await setChecked(el, should);
       await sleep(45);
