@@ -285,6 +285,27 @@ const CSS = `
   border-color: rgba(205,215,255,.24);
   box-shadow: 0 34px 90px -28px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.18);
 }
+.vpp-root.glass-mode {
+  --ink:#fff;
+  --dim:#d7ddea;
+  --faint:#c1c9da;
+  text-shadow: 0 1px 2px rgba(0,0,0,.38);
+}
+.vpp-root.glass-mode .hd b,
+.vpp-root.glass-mode .settings-head b,
+.vpp-root.glass-mode .lbl,
+.vpp-root.glass-mode .summary,
+.vpp-root.glass-mode .chk,
+.vpp-root.glass-mode .load-top,
+.vpp-root.glass-mode .empty p,
+.vpp-root.glass-mode .tab.on { color:#fff; }
+.vpp-root.glass-mode .hd span,
+.vpp-root.glass-mode .hint,
+.vpp-root.glass-mode .why,
+.vpp-root.glass-mode .empty small,
+.vpp-root.glass-mode .load-sub,
+.vpp-root.glass-mode label.f { color:#cbd3e3; }
+.vpp-root.glass-mode .val { color:#f3f5fa; }
 .vpp-root.glass-mode .settings-drawer {
   background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
   -webkit-backdrop-filter: blur(24px) saturate(180%);
@@ -2114,7 +2135,10 @@ const formsAdapter = {
       for (const el of picked) {
         seen.add(el);
         const id = add(el);
-        if (id) out.push(`  ${describe(el, id)}`);
+        if (id) {
+          const questionTag = isTextField(el) ? ` text-field-for-Q${qi}` : '';
+          out.push(`  ${describe(el, id)}${questionTag}`);
+        }
       }
     }
 
@@ -2144,8 +2168,8 @@ const formsAdapter = {
       const b = blocks[i];
       if (b.querySelector('img')) {
         const q = questionTitle(b).slice(0, 100);
-        for (const f of await collectImages(b, 2)) {
-          out.push({ ...f, alt: `image attached to Q${i + 1} "${q}" — ${f.alt}`.trim() });
+        for (const f of await collectImages(b, 12)) {
+          out.push({ ...f, alt: `IMAGE for Q${i + 1}: ${q}${f.alt ? ` — ${f.alt}` : ''}` });
         }
       }
     }
@@ -2833,6 +2857,11 @@ QUIZ: pick one option with "answer", or type into a "field" when the question wa
 
 QUIZ: exactly one answer per question. If an image is attached it belongs to the question — read it.
 
+GOOGLE FORMS: The snapshot groups controls under the matching Q line. Never use a control from another question.
+For every multi-select question, solve or read the image for that exact Q line, then emit one "check" step for
+every true statement and no "check" step for any false statement. A printed answers="…" key is exhaustive and
+must override the respondent's current selections and model reasoning.
+
 COMPLETENESS: one step per question, page order, no blanks in the plan.
 
 Keep "why" under 12 words.
@@ -3169,6 +3198,7 @@ function isSubmitStep(s) {
 function sanitizeSteps() {
   if (adapter.id === 'docs') reconcileDocBlanks();
   else reconcileLabels();
+  if (adapter.id === 'forms') reconcileFormsAnswerKey();
 
   const seen = new Set();
   steps = steps.filter(s => {
@@ -3319,6 +3349,7 @@ async function autoRun() {
 
     if (silentPreview) {
       refreshIds();
+      reconcileFormsAnswerKey();
       tintAnswers();
       halted = 'Silent mode is on: answers were prepared for review and nothing was entered into the form.';
     } else if (auto) {
@@ -3410,7 +3441,10 @@ Give a real answer for each using its question wording, option text and diagram.
     if (cfg.silentAnswers && hasRunOptions()) {
       refreshIds();
       if (adapter.id === 'docs') tintDocAnswers();
-      else tintAnswers();
+      else {
+        reconcileFormsAnswerKey();
+        tintAnswers();
+      }
     }
 
     const cov = answered();
@@ -3431,6 +3465,70 @@ Give a real answer for each using its question wording, option text and diagram.
 }
 
 /* ═══════════════════════ multi-select reconcile ═══════════════════════ */
+function reconcileFormsAnswerKey() {
+  if (adapter?.id !== 'forms') return;
+
+  const replacement = [];
+  for (const b of document.querySelectorAll(Q_BLOCK)) {
+    const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
+    if (boxes.length < 2) continue;
+
+    const key = answerKey(b).map(norm).filter(Boolean);
+    if (!key.length) continue;
+
+    const map = choiceControls(b);
+    if (!map.size) continue;
+
+    const desired = new Set();
+    for (const k of key) {
+      const kFlat = flat(k);
+      let hit = null;
+      for (const [text, el] of map) {
+        const t = norm(text);
+        if (t === k || flat(t) === kFlat) { hit = el; break; }
+      }
+      if (!hit) for (const [text, el] of map) {
+        const t = norm(text);
+        const tFlat = flat(t);
+        if ((k.length >= 3 && t.includes(k)) || (t.length >= 3 && k.includes(t)) ||
+            (kFlat.length >= 3 && tFlat.includes(kFlat)) || (tFlat.length >= 3 && kFlat.includes(tFlat))) {
+          hit = el;
+          break;
+        }
+      }
+      if (hit) desired.add(hit);
+    }
+    if (!desired.size) continue;
+
+    const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
+    const preserve = steps.filter(s => !blockIds.has(String(s.id)));
+    steps = preserve;
+
+    for (const el of desired) {
+      let id = null;
+      for (const [candidate, candidateEl] of idMap) {
+        if (candidateEl === el) { id = candidate; break; }
+      }
+      if (!id) continue;
+      replacement.push({
+        action: 'check',
+        id,
+        value: 'true',
+        label: optionText(el),
+        why: 'from printed answer key'
+      });
+    }
+
+    steps = [...steps, ...replacement.splice(0)];
+  }
+
+  steps.sort((a, b) => {
+    const ai = idMap.has(String(a.id)) ? Number(a.id) || 0 : 0;
+    const bi = idMap.has(String(b.id)) ? Number(b.id) || 0 : 0;
+    return ai - bi;
+  });
+}
+
 async function enforceMulti() {
   for (const b of document.querySelectorAll(Q_BLOCK)) {
     const boxes = b.querySelectorAll('input[type=checkbox], [role=checkbox]');
@@ -4139,7 +4237,10 @@ async function approve() {
   if (hasRunOptions() && cfg.silentAnswers) {
     refreshIds();
     if (adapter.id === 'docs') tintDocAnswers();
-    else tintAnswers();
+    else {
+      reconcileFormsAnswerKey();
+      tintAnswers();
+    }
   }
 
   let submitted = false;
