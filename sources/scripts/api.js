@@ -3,7 +3,6 @@
 if (window.__vpp) return;
 window.__vpp = true;
 
-/* ═══════════════════════ trusted types v3 ═══════════════════════ */
 const ttPolicy = (() => {
   const TT = (typeof unsafeWindow !== 'undefined' && unsafeWindow.trustedTypes) || window.trustedTypes;
   if (!TT || typeof TT.createPolicy !== 'function') return null;
@@ -33,7 +32,6 @@ function appendHTML(el, str) {
   el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
 }
 
-/* ═══════════════════════ storage ═══════════════════════ */
 const bridge = window.__vppGM;
 const storageSubs = new Set();
 const gstore = (bridge && typeof bridge.get === 'function' && typeof bridge.set === 'function')
@@ -64,7 +62,6 @@ if (!gstore.shared) {
   } catch {}
 }
 
-/* ═══════════════════════ config ═══════════════════════ */
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
 const MODEL = 'gemini-3.8-flash';
@@ -73,6 +70,7 @@ const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
 const UPDATE_MIRROR_URL = 'https://cdn.jsdelivr.net/gh/realjay2/VenicePilot@main/sources/scripts/api.js';
+const SECRET_KEY = 'vpp.secret.salt.v1';
 
 const DEFAULTS = {
   apiKey: '', model: MODEL,
@@ -84,6 +82,90 @@ const DEFAULTS = {
   transparency: 92, panelWidth: 440
 };
 
+const bytesToBase64 = bytes => {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+  return btoa(out);
+};
+
+const base64ToBytes = value => {
+  const raw = atob(value);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+};
+
+async function secretKey() {
+  let salt = gstore.get(SECRET_KEY, '');
+  if (!salt) {
+    salt = bytesToBase64(crypto.getRandomValues(new Uint8Array(16)));
+    gstore.set(SECRET_KEY, salt);
+  }
+  const material = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(location.origin + ':page-pilot:v1'),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: base64ToBytes(salt), iterations: 120000, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function sealSecret(value) {
+  if (!value) return '';
+  if (!crypto?.subtle) return value;
+  try {
+    const key = await secretKey();
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      new TextEncoder().encode(value)
+    );
+    return {
+      v: 1,
+      iv: bytesToBase64(iv),
+      data: bytesToBase64(new Uint8Array(encrypted))
+    };
+  } catch {
+    return '';
+  }
+}
+
+async function openSecret(value) {
+  if (!value || typeof value !== 'object' || value.v !== 1) return typeof value === 'string' ? value : '';
+  if (!crypto?.subtle) return '';
+  try {
+    const key = await secretKey();
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: base64ToBytes(value.iv) },
+      key,
+      base64ToBytes(value.data)
+    );
+    return new TextDecoder().decode(decrypted);
+  } catch {
+    return '';
+  }
+}
+
+async function ensureApiKey() {
+  if (cfg.apiKey) return cfg.apiKey;
+  try {
+    const raw = gstore.get(CFG_KEY, null);
+    const v = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    cfg.apiKey = await openSecret(v?.apiKey);
+  } catch {
+    cfg.apiKey = '';
+  }
+  return cfg.apiKey;
+}
+
 const store = {
   read() {
     try {
@@ -91,11 +173,28 @@ const store = {
       const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
       v.model = MODEL;
       v.panelWidth = Math.max(340, Math.min(600, Number(v.panelWidth) || 440));
+      v.apiKey = '';
+      const storedKey = typeof raw === 'object'
+        ? raw?.apiKey
+        : (typeof raw === 'string' ? JSON.parse(raw)?.apiKey : null);
+      openSecret(storedKey).then(key => {
+        cfg.apiKey = (key || '').trim();
+        if (settingsOpen && draft) draft.apiKey = cfg.apiKey;
+        if (typeof storedKey === 'string' && storedKey) {
+          sealSecret(storedKey).then(encrypted => {
+            try {
+              const copy = { ...v, apiKey: encrypted, model: MODEL };
+              gstore.set(CFG_KEY, JSON.stringify(copy));
+            } catch {}
+          });
+        }
+      });
       return v;
     } catch { return { ...DEFAULTS }; }
   },
-  write(v) {
+  async write(v) {
     const copy = { ...v, model: MODEL };
+    copy.apiKey = await sealSecret((v.apiKey || '').trim());
     try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
   }
 };
@@ -110,7 +209,10 @@ gstore.subscribe?.((key, value) => {
       incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
       incoming.transparency = Math.max(20, Math.min(100, Number(incoming.transparency) || 92));
       incoming.panelWidth = Math.max(340, Math.min(600, Number(incoming.panelWidth) || 440));
+      incoming.apiKey = '';
       cfg = incoming;
+      openSecret(typeof value === 'object' ? value.apiKey : JSON.parse(value || '{}').apiKey)
+        .then(key => { cfg.apiKey = (key || '').trim(); });
       if (!settingsOpen) draft = { ...cfg };
       applyTheme();
       placePanel();
@@ -153,7 +255,6 @@ const savePos = () => {
   try { gstore.set(POS_KEY, JSON.stringify(pos)); } catch {}
 };
 
-/* ═══════════════════════ helpers ═══════════════════════ */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
@@ -245,7 +346,6 @@ const icon = (n, s = 15) =>
 const TICK = `<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5 9.7 17.7 19.7 6.6"/></svg>`;
 const LOGO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 14.6 9l6.4 2.6-6.4 2.6L12 20.6 9.4 14.2 3 11.6 9.4 9Z"/></svg>`;
 
-/* ═══════════════════════ state ═══════════════════════ */
 let host, root, panel, body, input, autoPill;
 let settingsDrawer, settingsBody;
 let running = false, cancelled = false, busy = false, busySince = 0;
@@ -263,7 +363,6 @@ function abortAll() {
   activeAborts.clear();
 }
 
-/* ═══════════════════════ styles ═══════════════════════ */
 const CSS = `
 .vpp-root { all: initial; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
   z-index: 2147483647; pointer-events: none; direction: ltr;
@@ -500,7 +599,6 @@ const CSS = `
 .vpp-root .send:hover:not(:disabled) { background: #fff; color: #0d0f16; transform: rotate(-8deg) scale(1.06); }
 .vpp-root .send:disabled { opacity: .34; cursor: not-allowed; }
 
-/* settings sheet */
 .vpp-root .set { display: grid; gap: 13px; }
 .vpp-root .tabs { position: relative; display: grid; grid-template-columns: repeat(4, 1fr);
   gap: 2px; padding: 3px; border-radius: 12px; background: rgba(0,0,0,.30);
@@ -577,7 +675,6 @@ const CSS = `
 .vpp-root .hint { font-size: 10.5px; color: var(--faint); line-height: 1.55; }
 .vpp-root .hint a { color: #ccd1dc; }
 
-/* dark theme */
 .vpp-root.dark .wrap { background: #101218; -webkit-backdrop-filter: none; backdrop-filter: none;
   border-color: #23262f; box-shadow: 0 26px 64px -26px rgba(0,0,0,.95); }
 .vpp-root.dark header { background: #15171e; }
@@ -589,7 +686,6 @@ const CSS = `
 .vpp-root.dark input[type=password], .vpp-root.dark .tabs, .vpp-root.dark .lockrow { background: #0c0e13; }
 .vpp-root.dark .btn.go { box-shadow: none; }
 
-/* no motion */
 .vpp-root.no-motion *, .vpp-root.no-motion *::before, .vpp-root.no-motion *::after {
   animation: none !important; transition: none !important; }
 
@@ -606,7 +702,6 @@ const CSS = `
 .vpp-root .mk.done { border-color: var(--ok); background: rgba(111,224,166,.16); }
 .vpp-root .mk.done span { background: var(--ok); }
 
-/* corner spinner: spinner only, no box */
 .vpp-root .auto { position: fixed; right: 24px; bottom: 24px; display: flex;
   align-items: center; justify-content: center; z-index: 2147483647; pointer-events: none;
   background: none; border: 0; box-shadow: none; padding: 0; }
@@ -614,7 +709,6 @@ const CSS = `
   border-color: rgba(255,255,255,.24); border-top-color: #fff;
   filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
 
-/* Page Pilot visual refresh: layered glass, crisp type, softer motion */
 .vpp-root { --vpp-accent:#7c9cff; --vpp-accent-2:#b6a4f8; color-scheme:dark; }
 .vpp-root .wrap { border:1px solid rgba(169,190,255,.20); border-radius:20px;
   background:rgba(16,19,29,.96);
@@ -650,7 +744,6 @@ const CSS = `
   .vpp-root .spin, .vpp-root .orb, .vpp-root .sec { animation: none !important; }
 }
 
-/* clean, compact surfaces */
 .vpp-root .wrap { border-radius:14px; }
 .vpp-root header { border-radius:0; }
 .vpp-root .mark { border-radius:7px; }
@@ -682,7 +775,6 @@ const CSS = `
 @media (max-width:520px) { .vpp-root .wrap { border-radius:12px; } }
 `;
 
-/* ═══════════════════════ glass ═══════════════════════ */
 const GLASS_CDN = 'https://raw.githubusercontent.com/naughtyduk/liquidGL/main/scripts/liquidGL.js';
 let glPromise = null;
 
@@ -788,7 +880,6 @@ function applyTheme() {
   }
 }
 
-/* ═══════════════════════ payload updater ═══════════════════════ */
 let updateCheckBusy = false;
 let updateApplying = false;
 
@@ -892,7 +983,6 @@ async function checkForUpdate(manual = false) {
   }
 }
 
-/* ═══════════════════════ placement ═══════════════════════ */
 function placePanel() {
   if (!panel || panel.style.display === 'none' || draggingPanel) return;
   let w;
@@ -923,7 +1013,6 @@ function reveal() {
   requestAnimationFrame(placePanel);
 }
 
-/* ═══════════════════════ dom utils ═══════════════════════ */
 const visible = el => {
   if (!el || !el.isConnected) return false;
   const r = el.getBoundingClientRect();
@@ -1079,7 +1168,6 @@ async function fillRunInEditable(el, value, hint) {
   return true;
 }
 
-/* ═══════════════════════ images ═══════════════════════ */
 const blobToB64 = b => new Promise(res => {
   const fr = new FileReader();
   fr.onload = () => res(String(fr.result).split(',')[1] || null);
@@ -1125,7 +1213,6 @@ async function collectImages(scope, max = 3) {
   return out;
 }
 
-/* ═══════════════════════ input primitives ═══════════════════════ */
 async function typeIntoInput(el, text) {
   el.focus();
   const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -1293,7 +1380,6 @@ async function dragTo(src, dst) {
   await sleep(110);
 }
 
-/* ═══════════════════════ google docs engine ═══════════════════════ */
 const EDITOR_SEL = ['.kix-appview-editor', '.kix-appview', '#docs-editor', '.docs-editor-container'];
 
 function docEditor() {
@@ -1719,7 +1805,6 @@ async function docReplaceBlank(id, value, hint) {
   return waitFor(landed, 700, 35);
 }
 
-/* ═══════════════════════ plan repair ═══════════════════════ */
 function reconcileDocBlanks() {
   if (adapter.id !== 'docs') return;
   const blanks = docBlanks();
@@ -1931,7 +2016,6 @@ async function docsFormat(action, value, prevValue) {
   return true;
 }
 
-/* ═══════════════════════ adapters ═══════════════════════ */
 const genericAdapter = {
   id: 'web', label: 'Web page', iconName: 'search', keepSubmit: true,
   pace: { before: 60, after: 70 },
@@ -2290,7 +2374,6 @@ const formsAdapter = {
   }
 };
 
-/* ── live quiz engine ── */
 const QUIZ_HOSTS = [
   'wayground.com', 'quizizz.com', 'kahoot.it', 'create.kahoot.it',
   'blooket.com', 'play.blooket.com', 'gimkit.com', 'quizlet.com', 'classroom-screen.com',
@@ -2442,7 +2525,6 @@ let adapter = genericAdapter;
 const isIdless = s => !!adapter.noIdActions?.includes(s.action) && !idMap.get(String(s.id));
 const hasRunOptions = () => !!adapter.blocks || adapter.id === 'docs';
 
-/* ═══════════════════════ coverage ═══════════════════════ */
 function uncovered() {
   if (!adapter.blocks) return [];
   const used = new Set(steps.map(s => String(s.id)));
@@ -2484,7 +2566,6 @@ ${listing}`, lastImages);
   sanitizeSteps();
 }
 
-/* ═══════════════════════ ui ═══════════════════════ */
 function makeRoot() {
   root = {
     get isConnected() { return !!host && host.isConnected; },
@@ -2628,12 +2709,13 @@ function toggle() {
   }
 }
 
-function open() {
+async function open() {
   build();
   adapter = pickAdapter();
   reveal();
   applyTheme();
   root.getElementById('ctx').textContent = `v${APP_VERSION} · Ctrl+Alt+P · ${adapter.label}`;
+  await ensureApiKey();
   if (!cfg.apiKey) return settings();
   if (!steps.length && !busy) welcome();
   input.focus();
@@ -2687,7 +2769,6 @@ const buttons = on => {
   root.getElementById('deny').disabled = !on;
 };
 
-/* ═══════════════════════ settings ═══════════════════════ */
 const TABS = [
   ['main', 'Main'],
   ['forms', 'Forms'],
@@ -2709,7 +2790,7 @@ function sectionHTML(name) {
       <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
       <label class="f">Model<span class="num">locked</span></label>
       <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
-      <div class="hint">Fixed to Gemini 3.8 Flash, the latest free Gemini Flash model. If unavailable, it falls through to 2.5 Flash, then 2.5 Flash Lite.</div>
+      <div class="hint">Uses Gemini 3.8 Flash first, with Gemini 3.5 Flash Lite as fallback.</div>
       ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
@@ -2894,7 +2975,6 @@ function closeSettings(restore = true) {
   if (settingsDrawer) settingsDrawer.classList.remove('open');
 }
 
-/* ═══════════════════════ model ═══════════════════════ */
 const FORMATS = ['bold', 'italic', 'underline', 'highlight', 'selectAll', 'heading'];
 const NO_ELEMENT = [...FORMATS, 'note', 'scroll', 'wait'];
 
@@ -3081,10 +3161,8 @@ If you do emit an insert step for a gap line, the sentence is matched and conver
 
 If a document image is attached, read it — it is part of the content.`;
 
-/* ── rate limiting: pacing, backoff, model fallback ── */
 const FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite'
+  'gemini-3.5-flash-lite'
 ];
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const MIN_GAP = 550;
@@ -3415,6 +3493,7 @@ async function tripleCheck(ctx, plan, images) {
 
 async function ask(prompt) {
   if (busy || running) return;
+  await ensureApiKey();
   if (!cfg.apiKey) return settings();
 
   setBusy(true); cancelled = false; clearMarks(); clearTint(); buttons(false);
@@ -3453,11 +3532,11 @@ async function ask(prompt) {
   }
 }
 
-/* ═══════════════════════ auto run (Ctrl+Alt+-) ═══════════════════════ */
 async function autoRun() {
   const now = Date.now();
   if (now - lastAutoPress < 380) return;
   lastAutoPress = now;
+  await ensureApiKey();
 
   build();
   if (panel && panel.style.display !== 'none') panel.style.display = 'none';
@@ -3634,7 +3713,6 @@ Give a real answer for each using its question wording, option text and diagram.
   }
 }
 
-/* ═══════════════════════ multi-select reconcile ═══════════════════════ */
 function normalizeFormsSteps() {
   if (adapter?.id !== 'forms') return;
 
@@ -3895,7 +3973,6 @@ async function enforceMulti() {
   }
 }
 
-/* ═══════════════════════ preflight ═══════════════════════ */
 function preflight() {
   return steps.map(s => {
     if (FORMATS.includes(s.action)) {
@@ -3954,7 +4031,6 @@ function preflight() {
   });
 }
 
-/* ═══════════════════════ render ═══════════════════════ */
 const ACT_ICON = {
   type: 'type', insert: 'type', replace: 'type', fill: 'type', select: 'chevron', choose: 'chevron',
   check: 'check', click: 'send', answer: 'check', advance: 'arrow', drag: 'grip',
@@ -4031,9 +4107,9 @@ function render() {
 
   if (bad) {
     html += `<div class="box bad"><b>${icon('alert')} ${bad} step${bad === 1 ? '' : 's'} would fail</b>
-      Fix with AI before running, or approve to run the rest.</div>
+      Fix the plan before running, or approve to run the rest.</div>
       <div class="row" style="margin-top:10px">
-        <button class="btn go" id="fix">${icon('wand')} Fix with AI</button>
+        <button class="btn go" id="fix">${icon('wand')} Fix plan</button>
       </div>`;
   }
   if (blanks) {
@@ -4136,7 +4212,6 @@ async function fix() {
   }
 }
 
-/* ═══════════════════════ tint ═══════════════════════ */
 const TINT_ACTIONS = new Set(['answer', 'check', 'choose', 'select', 'fill', 'type', 'insert', 'replace']);
 const TINT_BG = 'rgba(132,140,158,.12)';
 const TINT_RING = 'inset 0 0 0 1px rgba(132,140,158,.16)';
@@ -4209,7 +4284,6 @@ function tintDocAnswers() {
   });
 }
 
-/* ═══════════════════════ auto submit ═══════════════════════ */
 const submitPick = () => [...document.querySelectorAll('button, [role=button], input[type=submit]')]
   .filter(b => visible(b) && !host?.contains(b))
   .find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
@@ -4235,7 +4309,6 @@ async function autoSubmit() {
   return waitFor(() => /response has been recorded/i.test(bodyText()), 4000, 150);
 }
 
-/* ═══════════════════════ marks ═══════════════════════ */
 function clearMarks() {
   cancelAnimationFrame(markRaf);
   marks.forEach(m => m?.remove());
@@ -4286,7 +4359,6 @@ function drawMarks() {
   positionMarks();
 }
 
-/* ═══════════════════════ execution ═══════════════════════ */
 function readBack(el) {
   if (adapter.readBack) return adapter.readBack(el);
   const role = el.getAttribute('role');
@@ -4605,7 +4677,6 @@ function deny() {
   welcome();
 }
 
-/* ═══════════════════════ hotkeys ═══════════════════════ */
 function onKey(e) {
   if (e.repeat) return;
   if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
@@ -4641,7 +4712,6 @@ function bindFrames() {
   }
 }
 
-/* ═══════════════════════ boot ═══════════════════════ */
 bindFrames();
 
 let mo = 0;
