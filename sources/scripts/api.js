@@ -137,6 +137,7 @@ let pos = (() => {
     return Number.isFinite(p?.left) && Number.isFinite(p?.top) ? p : null;
   } catch { return null; }
 })();
+let draggingPanel = false;
 
 const savePos = () => {
   if (!panel) return;
@@ -274,6 +275,8 @@ const CSS = `
   box-shadow: 0 34px 80px -28px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.14);
   z-index: 2147483000; pointer-events: auto !important;
   animation: vppPopIn .22s cubic-bezier(.22,1,.36,1);
+  transform: translateZ(0);
+  will-change: auto;
 }
 .vpp-root.glass-mode .wrap {
   background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
@@ -287,7 +290,7 @@ const CSS = `
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   backdrop-filter: blur(24px) saturate(180%);
 }
-@keyframes vppPopIn { from { transform: translateY(-8px) scale(.985); } }
+@keyframes vppPopIn { from { opacity: .82; } to { opacity: 1; } }
 
 .vpp-root header, .vpp-root .scroll, .vpp-root footer { position: relative; z-index: 3; }
 
@@ -822,7 +825,7 @@ async function checkForUpdate(manual = false) {
 
 /* ═══════════════════════ placement ═══════════════════════ */
 function placePanel() {
-  if (!panel || panel.style.display === 'none') return;
+  if (!panel || panel.style.display === 'none' || draggingPanel) return;
   const w = innerWidth <= 520 ? innerWidth - 24 : 360;
   const h = Math.min(620, innerHeight - 24);
   panel.style.width = w + 'px';
@@ -871,10 +874,15 @@ const labelFor = el => {
 
 function optionText(el) {
   if (!el) return '';
-  const own = (el.innerText || '').trim();
-  if (own) return own.replace(/\s+/g, ' ');
   const aria = (el.getAttribute('aria-label') || '').trim();
   if (aria) return aria;
+  const by = el.getAttribute('aria-labelledby');
+  if (by) {
+    const ariaText = by.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
+    if (ariaText) return ariaText.replace(/\s+/g, ' ');
+  }
+  const own = (el.innerText || '').trim();
+  if (own) return own.replace(/\s+/g, ' ');
   const wrap = el.closest('label, li, [role=radio], [role=checkbox], [role=option], .freebirdFormviewerViewItemsRadioOptionContainer, .docssharedWizToggleLabeledContainer');
   return (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
 }
@@ -932,6 +940,8 @@ function isOn(el) {
     const v = el.getAttribute(a);
     if (v === 'true' || v === 'false') return v === 'true';
   }
+  const childState = el.querySelector?.('[aria-checked="true"], [aria-checked="false"]');
+  if (childState) return childState.getAttribute('aria-checked') === 'true';
   const cls = typeof el.className === 'string' ? el.className : '';
   if (/isChecked|isSelected|is-selected|checked|selected|chosen/i.test(cls)) return true;
   return null;
@@ -2453,7 +2463,7 @@ function drag(handle, el) {
   let sx, sy, ox, oy, on = false;
   handle.addEventListener('pointerdown', e => {
     if (e.target.closest('button')) return;
-    on = true; handle.classList.add('drag');
+    on = true; draggingPanel = true; handle.classList.add('drag');
     const r = el.getBoundingClientRect();
     el.style.right = 'auto'; el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
     sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
@@ -2471,10 +2481,13 @@ function drag(handle, el) {
     pos = { left: l, top: t };
   });
   handle.addEventListener('pointerup', e => {
-    on = false; handle.classList.remove('drag');
+    on = false; draggingPanel = false; handle.classList.remove('drag');
     try { handle.releasePointerCapture(e.pointerId); } catch {}
     placePanel();
     savePos();
+  });
+  handle.addEventListener('pointercancel', () => {
+    on = false; draggingPanel = false; handle.classList.remove('drag');
   });
 }
 
@@ -3431,8 +3444,21 @@ async function enforceMulti() {
     const desired = new Set();
     for (const k of key) {
       let hit = null;
-      for (const [text, el] of map) if (text === k) { hit = el; break; }
-      if (!hit) for (const [text, el] of map) if (text.includes(k) || k.includes(text)) { hit = el; break; }
+      const kFlat = flat(k);
+      for (const [text, el] of map) {
+        const t = norm(text);
+        const tFlat = flat(t);
+        if (t === k || tFlat === kFlat) { hit = el; break; }
+      }
+      if (!hit) for (const [text, el] of map) {
+        const t = norm(text);
+        const tFlat = flat(t);
+        if ((k.length >= 3 && t.includes(k)) || (t.length >= 3 && k.includes(t)) ||
+            (kFlat.length >= 3 && tFlat.includes(kFlat)) || (tFlat.length >= 3 && kFlat.includes(tFlat))) {
+          hit = el;
+          break;
+        }
+      }
       if (hit) desired.add(hit);
     }
     if (!desired.size) continue;
