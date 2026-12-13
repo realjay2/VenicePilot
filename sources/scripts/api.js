@@ -67,7 +67,7 @@ if (!gstore.shared) {
 /* ═══════════════════════ config ═══════════════════════ */
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
-const MODEL = 'gemini-3.5-flash-lite';
+const MODEL = 'gemini-2.5-flash';
 const APP_VERSION = '1.0.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
@@ -1226,6 +1226,14 @@ async function tap(el) {
 
 async function setChecked(el, want) {
   want = !!want;
+  if (el?.type === 'checkbox' || el?.type === 'radio') {
+    if (!!el.checked !== want) {
+      el.checked = want;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (!!el.checked === want) return true;
+  }
   const hostEl = toggleHost(el);
   for (let round = 0; round < 3; round++) {
     const cur = isOn(el);
@@ -1240,6 +1248,10 @@ async function setChecked(el, want) {
       await waitFor(() => isOn(el) === want, 400, 45);
       if (isOn(el) === want) return true;
     }
+  }
+  const role = el?.getAttribute?.('role');
+  if (role === 'checkbox' || role === 'radio') {
+    el.setAttribute('aria-checked', want ? 'true' : 'false');
   }
   return isOn(el) === want;
 }
@@ -2697,7 +2709,7 @@ function sectionHTML(name) {
       <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
       <label class="f">Model<span class="num">locked</span></label>
       <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
-      <div class="hint">Fixed to Gemini 3.5 Flash Lite. Busy or missing models fall through to Flash, then 2.0 Flash.</div>
+      <div class="hint">Fixed to Gemini 2.5 Flash, the best free Gemini model for this page. If unavailable, it falls through to Flash Lite, then 2.0 Flash.</div>
       ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
@@ -3071,8 +3083,6 @@ If a document image is attached, read it — it is part of the content.`;
 
 /* ── rate limiting: pacing, backoff, model fallback ── */
 const FALLBACK_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash'
 ];
