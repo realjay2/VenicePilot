@@ -3821,39 +3821,63 @@ async function enforceMulti() {
       'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]'
     );
     if (choices.length < 2) continue;
-    const key = answerKey(b).map(norm).filter(Boolean);
-    if (!key.length) continue;
 
     const map = choiceControls(b);
     if (!map.size) continue;
 
     const desired = new Set();
-    for (const k of key) {
-      let hit = null;
-      const kFlat = flat(k);
-      for (const [text, el] of map) {
-        const t = norm(text);
-        const tFlat = flat(t);
-        if (t === k || tFlat === kFlat) { hit = el; break; }
-      }
-      if (!hit) for (const [text, el] of map) {
-        const t = norm(text);
-        const tFlat = flat(t);
-        if ((k.length >= 3 && t.includes(k)) || (t.length >= 3 && k.includes(t)) ||
-            (kFlat.length >= 3 && tFlat.includes(kFlat)) || (tFlat.length >= 3 && kFlat.includes(tFlat))) {
-          hit = el;
-          break;
+    const blockIds = new Set([...idMap.entries()]
+      .filter(([, el]) => b.contains(el))
+      .map(([id]) => id));
+
+    const key = answerKey(b).map(norm).filter(Boolean);
+    if (key.length) {
+      for (const k of key) {
+        let hit = null;
+        const kFlat = flat(k);
+        for (const [text, el] of map) {
+          const t = norm(text);
+          const tFlat = flat(t);
+          if (t === k || tFlat === kFlat) { hit = el; break; }
         }
+        if (!hit) for (const [text, el] of map) {
+          const t = norm(text);
+          const tFlat = flat(t);
+          if ((k.length >= 3 && t.includes(k)) || (t.length >= 3 && k.includes(t)) ||
+              (kFlat.length >= 3 && tFlat.includes(kFlat)) || (tFlat.length >= 3 && kFlat.includes(tFlat))) {
+            hit = el;
+            break;
+          }
+        }
+        if (hit) desired.add(hit);
       }
-      if (hit) desired.add(hit);
+    } else {
+      for (const s of steps) {
+        if (!blockIds.has(String(s.id)) || s.action !== 'check') continue;
+        const el = idMap.get(String(s.id));
+        if (el && b.contains(el)) desired.add(el);
+      }
     }
-    if (!desired.size) continue;
+
+    const isRadio = [...choices].some(el =>
+      el.type === 'radio' || el.getAttribute?.('role') === 'radio'
+    );
+    if (isRadio) {
+      const wanted = [...desired][0] || null;
+      for (const el of map.values()) {
+        if (cancelled) return;
+        const should = el === wanted;
+        if (isOn(el) === should) continue;
+        await setChecked(el, should);
+        await sleep(45);
+        break;
+      }
+      continue;
+    }
 
     for (const el of map.values()) {
       if (cancelled) return;
       const should = desired.has(el);
-      const radio = el.type === 'radio' || el.getAttribute?.('role') === 'radio';
-      if (radio && !should) continue;
       if (isOn(el) === should) continue;
       await setChecked(el, should);
       await sleep(45);
