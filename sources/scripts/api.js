@@ -68,6 +68,9 @@ if (!gstore.shared) {
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
 const MODEL = 'gemini-3.5-flash-lite';
+const APP_VERSION = '1.0.1';
+const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
+const UPDATE_KEY = 'vpp.update.version.v1';
 
 const DEFAULTS = {
   apiKey: '', model: MODEL,
@@ -257,9 +260,9 @@ const CSS = `
 .vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
 
 .vpp-root .wrap {
-  position: absolute; top: 18px; right: 18px; width: 424px;
-  max-height: min(84vh, 820px); display: flex; flex-direction: column;
-  border-radius: 22px; overflow: hidden; color: var(--ink);
+  position: fixed; top: 12px; right: 12px; bottom: 12px; width: 380px;
+  height: calc(100vh - 24px); max-height: none; display: flex; flex-direction: column;
+  border-radius: 14px; overflow: hidden; color: var(--ink);
   background: rgba(18,20,28,.94);
   -webkit-backdrop-filter: blur(22px) saturate(160%);
   backdrop-filter: blur(22px) saturate(160%);
@@ -272,8 +275,8 @@ const CSS = `
 
 .vpp-root header, .vpp-root .scroll, .vpp-root footer { position: relative; z-index: 3; }
 
-.vpp-root header { display: flex; align-items: center; gap: 11px; padding: 12px 12px 12px 14px;
-  cursor: grab; user-select: none; background: rgba(255,255,255,.045);
+.vpp-root header { display: flex; align-items: center; gap: 11px; padding: 10px 10px 10px 12px;
+  cursor: default; user-select: none; background: rgba(255,255,255,.045);
   border-bottom: 1px solid var(--line); }
 .vpp-root header.drag { cursor: grabbing; }
 .vpp-root .mark { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center;
@@ -692,24 +695,95 @@ function applyTheme() {
   }
 }
 
+/* ═══════════════════════ payload updater ═══════════════════════ */
+let updateCheckBusy = false;
+let updateApplying = false;
+
+function parsePayloadVersion(src) {
+  const m = String(src || '').match(/(?:const|let|var)\s+APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+  return m ? m[1].trim() : '';
+}
+
+function isNewerVersion(remote, local) {
+  const a = String(remote).trim().replace(/^v/i, '').split('.').map(v => parseInt(v, 10) || 0);
+  const b = String(local).trim().replace(/^v/i, '').split('.').map(v => parseInt(v, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return false;
+}
+
+async function applyPayloadUpdate(src, remoteVersion) {
+  if (updateApplying) return;
+  updateApplying = true;
+  try { gstore.set(UPDATE_KEY, remoteVersion); } catch {}
+
+  if (panel && panel.style.display !== 'none' && body) {
+    setHTML(body, `
+      <div class="empty update-state">
+        <div class="orb"><div class="spin"></div></div>
+        <p>Updating to Latest Version</p>
+        <small>v${esc(remoteVersion)} is starting now</small>
+      </div>`);
+  }
+
+  await sleep(350);
+  try { abortAll(); } catch {}
+  try { clearMarks(); clearTint(); } catch {}
+  try { dropGlass(); } catch {}
+  try { host?.remove(); } catch {}
+  try { document.getElementById('vpp-style')?.remove(); } catch {}
+  window.__vpp = false;
+  try {
+    (0, eval)(asScript(src + '\n//# sourceURL=venice-pilot-api.js'));
+  } catch (e) {
+    console.warn('[Page Pilot] background update eval failed', e);
+    const s = document.createElement('script');
+    s.src = asURL(PAYLOAD_URL + '?t=' + Date.now());
+    s.async = true;
+    (document.head || document.documentElement).appendChild(s);
+  }
+}
+
+async function checkForUpdate(manual = false) {
+  if (updateCheckBusy || updateApplying) return;
+  updateCheckBusy = true;
+  try {
+    const r = await fetch(PAYLOAD_URL + '?t=' + Date.now(), {
+      cache: 'no-store',
+      credentials: 'omit'
+    });
+    if (!r.ok) throw new Error('Update check failed (' + r.status + ')');
+    const src = await r.text();
+    if (!src || src.length < 100) return;
+    const remoteVersion = parsePayloadVersion(src);
+    if (!remoteVersion) return;
+    if (isNewerVersion(remoteVersion, APP_VERSION)) {
+      await applyPayloadUpdate(src, remoteVersion);
+    } else if (manual && body && panel?.style.display !== 'none') {
+      const ctx = root.getElementById('ctx');
+      if (ctx) ctx.textContent = `v${APP_VERSION} · Up to date · Esc closes`;
+    }
+  } catch (e) {
+    if (manual && body && panel?.style.display !== 'none') {
+      const ctx = root.getElementById('ctx');
+      if (ctx) ctx.textContent = `v${APP_VERSION} · Update check unavailable`;
+    }
+  } finally {
+    updateCheckBusy = false;
+  }
+}
+
 /* ═══════════════════════ placement ═══════════════════════ */
 function placePanel() {
   if (!panel || panel.style.display === 'none') return;
-  const w = panel.offsetWidth || 424;
-  const h = panel.offsetHeight || 420;
-  const maxL = Math.max(6, innerWidth - w - 6);
-  const maxT = Math.max(6, innerHeight - Math.min(h, innerHeight - 12) - 6);
-
-  let l = pos ? pos.left : innerWidth - w - 18;
-  let t = pos ? pos.top : 18;
-
-  l = Math.min(Math.max(6, l), maxL);
-  t = Math.min(Math.max(6, t), maxT);
-
-  panel.style.right = 'auto';
-  panel.style.left = l + 'px';
-  panel.style.top = t + 'px';
-  pos = { left: l, top: t };
+  panel.style.left = 'auto';
+  panel.style.right = '12px';
+  panel.style.top = '12px';
+  panel.style.bottom = '12px';
+  panel.style.width = innerWidth <= 520 ? 'calc(100vw - 24px)' : '380px';
+  panel.style.height = 'calc(100vh - 24px)';
+  pos = { left: Math.max(12, innerWidth - (innerWidth <= 520 ? innerWidth - 12 : 392)), top: 12 };
 }
 
 function reveal() {
@@ -2250,7 +2324,7 @@ function build() {
   setHTML(panel, `
     <header>
       <div class="mark">${LOGO}</div>
-      <div class="hd"><b>Page Pilot</b><span id="ctx">Ctrl+Alt+P · Esc closes</span></div>
+      <div class="hd"><b>Page Pilot</b><span id="ctx">v${APP_VERSION} · Ctrl+Alt+P · Esc closes</span></div>
       <button class="ico" id="gear" title="Settings">${icon('settings')}</button>
       <button class="ico" id="close" title="Close">${icon('x')}</button>
     </header>
@@ -2290,7 +2364,6 @@ function build() {
     b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
     b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
   });
-  drag(panel.querySelector('header'), panel);
   document.documentElement.appendChild(host);
   applyTheme();
 }
@@ -2354,10 +2427,11 @@ function open() {
   adapter = pickAdapter();
   reveal();
   applyTheme();
-  root.getElementById('ctx').textContent = `Ctrl+Alt+P · ${adapter.label}`;
+  root.getElementById('ctx').textContent = `v${APP_VERSION} · Ctrl+Alt+P · ${adapter.label}`;
   if (!cfg.apiKey) return settings();
   if (!steps.length && !busy) welcome();
   input.focus();
+  checkForUpdate(true);
 }
 
 function close() {
@@ -4058,6 +4132,9 @@ setInterval(() => {
     buttons(!!steps.length);
   }
 }, 5000);
+
+setTimeout(() => checkForUpdate(false), 1000);
+setInterval(() => checkForUpdate(false), 15000);
 
 build();
 panel.style.display = 'none';
