@@ -71,6 +71,8 @@ const MODEL = 'gemini-3.5-flash-lite';
 const APP_VERSION = '1.0.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
+const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
+const UPDATE_MIRROR_URL = 'https://cdn.jsdelivr.net/gh/realjay2/VenicePilot@main/sources/scripts/api.js';
 
 const DEFAULTS = {
   apiKey: '', model: MODEL,
@@ -79,7 +81,7 @@ const DEFAULTS = {
   review: true, autoRounds: true, typeSpeed: 0,
   silentAnswers: false, autoSubmit: false,
   theme: 'glass', motion: true, quizDelay: 120,
-  transparency: 92
+  transparency: 92, panelWidth: 440
 };
 
 const store = {
@@ -88,6 +90,7 @@ const store = {
       const raw = gstore.get(CFG_KEY, null);
       const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
       v.model = MODEL;
+      v.panelWidth = Math.max(340, Math.min(600, Number(v.panelWidth) || 440));
       return v;
     } catch { return { ...DEFAULTS }; }
   },
@@ -106,11 +109,13 @@ gstore.subscribe?.((key, value) => {
       incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
       incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
       incoming.transparency = Math.max(20, Math.min(100, Number(incoming.transparency) || 92));
+      incoming.panelWidth = Math.max(340, Math.min(600, Number(incoming.panelWidth) || 440));
       cfg = incoming;
       if (!settingsOpen) draft = { ...cfg };
       applyTheme();
+      placePanel();
       if (settingsOpen && body) {
-        const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency' };
+        const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency', pw: 'panelWidth' };
         for (const [id, keyName] of Object.entries(fields)) {
           const el = settingsBody?.querySelector('#' + id) || body?.querySelector('#' + id);
           if (!el || document.activeElement === el) continue;
@@ -155,6 +160,14 @@ const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
 const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 const flat = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const clean = s => String(s ?? '').replace(/\u200b/g, '');
+function sourceHash(src) {
+  let h = 2166136261;
+  for (let i = 0; i < src.length; i++) {
+    h ^= src.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
 
 async function waitFor(fn, ms = 1300, step = 55) {
   const end = performance.now() + ms;
@@ -265,7 +278,7 @@ const CSS = `
 .vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
 
 .vpp-root .wrap {
-  position: fixed; top: 12px; right: 12px; width: clamp(320px, 28vw, 360px);
+  position: fixed; top: 12px; right: 12px; width: clamp(340px, 38vw, 440px);
   height: min(620px, calc(100vh - 24px)); max-height: calc(100vh - 24px); display: flex; flex-direction: column;
   border-radius: 14px; overflow: hidden; color: var(--ink);
   background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
@@ -291,6 +304,15 @@ const CSS = `
   --faint:#c1c9da;
   text-shadow: 0 1px 2px rgba(0,0,0,.38);
 }
+.vpp-root.glass-mode :is(.hd span,.hint,.why,.empty small,.load-sub,label.f,.tab,.tag,.act,.val,.chk,.btn.ghost,.ico,.send,.settings-head b,.lbl,.summary) {
+  color:#fff;
+  text-shadow:0 1px 2px rgba(0,0,0,.55);
+}
+.vpp-root.glass-mode textarea::placeholder { color:#e7ecf5; opacity:1; }
+.vpp-root.glass-mode :is(.btn.go,.btn.go:hover,.step .n b,.num,.tag.live,.tab,.seg button) {
+  color:#fff;
+}
+.vpp-root.glass-mode .btn.go { background:rgba(182,164,248,.24); border:1px solid rgba(205,215,255,.24); }
 .vpp-root.glass-mode .hd b,
 .vpp-root.glass-mode .settings-head b,
 .vpp-root.glass-mode .lbl,
@@ -788,6 +810,7 @@ async function applyPayloadUpdate(src, remoteVersion) {
   if (updateApplying) return;
   updateApplying = true;
   try { gstore.set(UPDATE_KEY, remoteVersion); } catch {}
+  try { gstore.set(UPDATE_HASH_KEY, sourceHash(src)); } catch {}
 
   if (panel && panel.style.display !== 'none' && body) {
     setHTML(body, `
@@ -812,6 +835,14 @@ async function applyPayloadUpdate(src, remoteVersion) {
     const s = document.createElement('script');
     s.src = asURL(PAYLOAD_URL + '?t=' + Date.now());
     s.async = true;
+    s.onerror = () => {
+      const mirror = document.createElement('script');
+      mirror.src = asURL(UPDATE_MIRROR_URL + '?t=' + Date.now());
+      mirror.async = true;
+      mirror.onload = () => setTimeout(() => location.reload(), 250);
+      (document.head || document.documentElement).appendChild(mirror);
+    };
+    s.onload = () => setTimeout(() => location.reload(), 250);
     (document.head || document.documentElement).appendChild(s);
   }
 }
@@ -820,16 +851,32 @@ async function checkForUpdate(manual = false) {
   if (updateCheckBusy || updateApplying) return;
   updateCheckBusy = true;
   try {
-    const r = await fetch(PAYLOAD_URL + '?t=' + Date.now(), {
-      cache: 'no-store',
-      credentials: 'omit'
-    });
+    let r = null;
+    try {
+      r = await fetch(PAYLOAD_URL + '?t=' + Date.now(), {
+        cache: 'no-store',
+        credentials: 'omit',
+        headers: { 'Accept': 'text/plain,*/*' }
+      });
+    } catch {}
+    if (!r?.ok) {
+      r = await fetch(UPDATE_MIRROR_URL + '?t=' + Date.now(), {
+        cache: 'no-store',
+        credentials: 'omit'
+      });
+    }
     if (!r.ok) throw new Error('Update check failed (' + r.status + ')');
     const src = await r.text();
     if (!src || src.length < 100) return;
     const remoteVersion = parsePayloadVersion(src);
     if (!remoteVersion) return;
-    if (isNewerVersion(remoteVersion, APP_VERSION)) {
+    const remoteHash = sourceHash(src);
+    const knownHash = gstore.get(UPDATE_HASH_KEY, '');
+    if (!knownHash) {
+      try { gstore.set(UPDATE_HASH_KEY, remoteHash); } catch {}
+    }
+    const hashChanged = !!knownHash && knownHash !== remoteHash;
+    if (isNewerVersion(remoteVersion, APP_VERSION) || hashChanged) {
       await applyPayloadUpdate(src, remoteVersion);
     } else if (manual && body && panel?.style.display !== 'none') {
       const ctx = root.getElementById('ctx');
@@ -849,9 +896,9 @@ async function checkForUpdate(manual = false) {
 function placePanel() {
   if (!panel || panel.style.display === 'none' || draggingPanel) return;
   let w;
-  if (innerWidth <= 520) w = Math.min(360, innerWidth - 24);
-  else if (innerWidth <= 900) w = Math.min(360, Math.max(300, innerWidth * 0.42));
-  else w = Math.min(360, Math.max(320, innerWidth * 0.28));
+  const requested = Math.max(340, Math.min(600, Number(cfg.panelWidth) || 440));
+  if (innerWidth <= 520) w = Math.min(requested, innerWidth - 24);
+  else w = Math.min(requested, Math.max(340, innerWidth - 24));
   const h = Math.min(620, innerHeight - 24);
   panel.style.width = w + 'px';
   panel.style.height = h + 'px';
@@ -1747,6 +1794,19 @@ function reconcileLabels() {
   if (adapter.id === 'docs') return;
   for (const s of steps) {
     const el = idMap.get(String(s.id));
+    const nameHint = el ? (
+      labelFor(el) + ' ' +
+      (el.getAttribute('aria-label') || '') + ' ' +
+      (el.getAttribute('placeholder') || '')
+    ).toLowerCase() : '';
+    const asksForName = /\b(name|full name|first name|last name|student name|your name)\b/i.test(nameHint);
+    if (asksForName && ['type', 'insert', 'fill', 'answer'].includes(s.action)) {
+      s.action = 'fill';
+      s.value = '';
+      s.blank = true;
+      s.why = 'leave name field blank';
+      continue;
+    }
     if (['type', 'insert', 'fill'].includes(s.action) && s.value && el) {
       const lab = labelFor(el) || el.getAttribute('placeholder') || '';
       if (/_{2,}/.test(lab) && overlapScore(s.value, lab) >= Math.max(10, Math.floor(s.value.length * 0.45))) {
@@ -2644,7 +2704,7 @@ function sectionHTML(name) {
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
       <label class="chk"><input type="checkbox" id="i" ${draft.includeImages ? 'checked' : ''}> Send images (vision)</label>
-      <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second model review pass (2× requests)</label>`;
+      <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Triple-check answers (3× verification passes)</label>`;
   }
 
   if (name === 'forms') {
@@ -2673,6 +2733,8 @@ function sectionHTML(name) {
     <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
     ${slider('op', 'Transparency', draft.transparency, 20, 100, 1, '%')}
     <div class="hint">Lower makes the panel more see-through. Higher makes it more solid.</div>
+    ${slider('pw', 'UI size', draft.panelWidth, 340, 600, 10, ' px')}
+    <div class="hint">Resize the panel from compact to wide. Saved automatically.</div>
     <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
     <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
     <div class="hint">The panel remembers where you left it, on every site.</div>`;
@@ -2698,6 +2760,11 @@ function wireSection(name) {
         cfg.transparency = draft.transparency;
         applyTheme();
       }
+      if (key === 'panelWidth') {
+        cfg.panelWidth = Math.max(340, Math.min(600, draft.panelWidth));
+        placePanel();
+        try { gstore.set(CFG_KEY, JSON.stringify(cfg)); } catch {}
+      }
     });
   };
 
@@ -2721,6 +2788,7 @@ function wireSection(name) {
   } else {
     bind('mo', 'motion', 'check');
     bind('op', 'transparency', 'range');
+    bind('pw', 'panelWidth', 'range');
     settingsBody?.querySelectorAll('[data-theme]').forEach(b => {
       b.onclick = () => {
         draft.theme = b.dataset.theme;
@@ -2800,6 +2868,7 @@ function settings() {
     cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
     cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
     cfg.transparency = Math.max(20, Math.min(100, Number(cfg.transparency) || 92));
+    cfg.panelWidth = Math.max(340, Math.min(600, Number(cfg.panelWidth) || 440));
     cfg.apiKey = (cfg.apiKey || '').trim();
     store.write(cfg);
     draft = { ...cfg };
@@ -2882,6 +2951,12 @@ Format actions (Google Docs — no id): selectAll, bold, italic, underline, high
 Rules:
 
 Only use ids present in the snapshot. Never invent ids.
+Never invent personal data. If a text field asks for a name, student name, full name, first name or last name,
+return a "fill" step with an empty value or leave it blank. Never use a fake or random name.
+
+For every answer, use two independent re-check passes. Separate each question, verify the exact control id and
+option text, inspect the exact image attached to that question, re-solve the math/geometry, and reject any
+unverified or mismatched answer. Correct the plan only with evidence visible in the page, text or image.
 
 QUIZ: pick one option with "answer", or type into a "field" when the question wants text. Then "advance" ONLY if an advance control is listed — many quizzes auto-advance after the answer.
 
@@ -3264,6 +3339,13 @@ ${JSON.stringify(p, null, 1)}
 
 Re-derive every answer before agreeing with it:
 
+TRIPLE-CHECK RULE:
+Pass 1: identify every question and control independently.
+Pass 2: re-solve each answer from the question text and exact matching Q-tagged image.
+Pass 3: compare every id, option text and value against the snapshot; remove guesses and mismatches.
+Do not carry a wrong answer between passes.
+A field asking for a name must remain blank unless the user supplied that name in the prompt.
+
 If the Q line has answers="…", the step must use exactly that option text. Fix any mismatch.
 
 On multi questions, every correct option present and every wrong one absent — count the ticks against the key.
@@ -3283,6 +3365,22 @@ Every chosen id must carry the option= text the step claims.
 No filler text answers.
 Return the corrected full plan, keeping every valid step.`;
 
+async function tripleCheck(ctx, plan, images) {
+  if (!cfg.review || !plan) return plan;
+  let checked = plan;
+  for (let pass = 1; pass <= 2; pass++) {
+    setStatus(`Triple-check pass ${pass + 1} of 3 — verifying question, control and image`);
+    try {
+      checked = await callModel(REVIEW(ctx, checked), images);
+      if (!checked?.steps) return plan;
+    } catch (e) {
+      if (cancelled) throw e;
+      break;
+    }
+  }
+  return checked;
+}
+
 async function ask(prompt) {
   if (busy || running) return;
   if (!cfg.apiKey) return settings();
@@ -3297,8 +3395,8 @@ async function ask(prompt) {
 
     let p = await callModel(ctx, snap.images);
     if (cfg.review && !adapter.auto) {
-      setHTML(body, loading('Double-checking every answer…'));
-      try { p = await callModel(REVIEW(ctx, p), snap.images); }
+      setHTML(body, loading('Triple-checking every answer…'));
+      try { p = await tripleCheck(ctx, p, snap.images); }
       catch (e) { if (cancelled) throw e; }
     }
     plan = p;
@@ -3361,7 +3459,7 @@ async function autoRun() {
     if (id !== runSeq) return;
 
     if (cfg.review && !adapter.auto) {
-      try { p = await callModel(REVIEW(ctxFor(snap, goalFor()), p), snap.images); }
+      try { p = await tripleCheck(ctxFor(snap, goalFor()), p, snap.images); }
       catch (e) { if (cancelled) throw e; }
       if (id !== runSeq) return;
     }
