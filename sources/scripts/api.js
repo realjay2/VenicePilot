@@ -2124,17 +2124,15 @@ function answerKey(block) {
     for (const el of block.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]')) {
       let label = el.closest('label');
       if (!label) label = el.closest('[role=radio], [role=checkbox]')?.closest('label');
-      if (!label) {
-        const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-        for (const id of ids) {
-          const described = block.ownerDocument?.getElementById(id);
-          if (described?.getAttribute('aria-label') === 'Correct') {
-            label = el.parentElement;
-            break;
-          }
-        }
+      const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      let describedCorrect = false;
+      for (const id of ids) {
+        const described = block.ownerDocument?.getElementById(id);
+        if (described?.getAttribute('aria-label') === 'Correct') describedCorrect = true;
       }
       const isMarkedCorrect = !!label?.querySelector('[aria-label="Correct"]')
+        || !!label?.querySelector('[role="img"][aria-label="Correct"], .H6Scae[aria-label="Correct"]')
+        || describedCorrect
         || el.getAttribute('aria-label') === 'Correct';
       if (!isMarkedCorrect) continue;
       const text = norm(optionText(el));
@@ -3324,7 +3322,10 @@ function isSubmitStep(s) {
 function sanitizeSteps() {
   if (adapter.id === 'docs') reconcileDocBlanks();
   else reconcileLabels();
-  if (adapter.id === 'forms') reconcileFormsAnswerKey();
+  if (adapter.id === 'forms') {
+    reconcileFormsAnswerKey();
+    normalizeFormsSteps();
+  }
 
   const seen = new Set();
   steps = steps.filter(s => {
@@ -3427,6 +3428,10 @@ async function ask(prompt) {
     if (adapter.blocks) {
       setHTML(body, loading('Checking every question is covered…'));
       try { await topUp(ctx); } catch (e) { if (cancelled) throw e; }
+      try { await verifyFormsBlocks(snap); } catch (e) { if (cancelled) throw e; }
+      reconcileFormsAnswerKey();
+      normalizeFormsSteps();
+      sanitizeSteps();
     }
 
     checks = preflight();
@@ -3489,6 +3494,12 @@ async function autoRun() {
     steps = (p.steps || []).filter(s => s && s.action);
     sanitizeSteps();
     if (adapter.blocks) { try { await topUp(ctxFor(snap, goalFor())); } catch {} }
+    if (adapter.blocks) {
+      try { await verifyFormsBlocks(snap); } catch (e) { if (cancelled) throw e; }
+      reconcileFormsAnswerKey();
+      normalizeFormsSteps();
+      sanitizeSteps();
+    }
     if (id !== runSeq) return;
     checks = preflight();
 
@@ -3614,6 +3625,133 @@ Give a real answer for each using its question wording, option text and diagram.
 }
 
 /* ═══════════════════════ multi-select reconcile ═══════════════════════ */
+function normalizeFormsSteps() {
+  if (adapter?.id !== 'forms') return;
+
+  for (const b of document.querySelectorAll(Q_BLOCK)) {
+    const radios = [...b.querySelectorAll('input[type=radio], [role=radio]')].filter(visible);
+    if (!radios.length) continue;
+
+    const blockIds = new Set([...idMap.entries()]
+      .filter(([, el]) => b.contains(el))
+      .map(([id]) => id));
+    const radioIds = new Set([...idMap.entries()]
+      .filter(([, el]) => radios.includes(el))
+      .map(([id]) => id));
+
+    const key = answerKey(b).map(norm).filter(Boolean);
+    if (key.length) {
+      const map = choiceControls(b);
+      const wanted = new Set();
+      for (const k of key) {
+        for (const [text, el] of map) {
+          if (norm(text) === k || flat(text) === flat(k)) {
+            for (const [id, candidate] of idMap) if (candidate === el) wanted.add(String(id));
+          }
+        }
+      }
+      steps = steps.filter(s => !radioIds.has(String(s.id)) || wanted.has(String(s.id)));
+      for (const s of steps) if (radioIds.has(String(s.id))) s.value = 'true';
+      continue;
+    }
+
+    const modelChoices = steps.filter(s => radioIds.has(String(s.id)) && s.action === 'check');
+    if (modelChoices.length > 1) {
+      const keep = modelChoices[0];
+      steps = steps.filter(s => !radioIds.has(String(s.id)) || s === keep);
+    }
+  }
+}
+
+async function verifyFormsBlocks(snap) {
+  if (adapter?.id !== 'forms' || !steps.length) return;
+
+  const blocks = adapter.blocks();
+  for (let i = 0; i < blocks.length && i < 34; i++) {
+    if (cancelled) return;
+    const b = blocks[i];
+    const choices = [...b.querySelectorAll('input[type=checkbox], [role=checkbox], input[type=radio], [role=radio]')]
+      .filter(visible);
+    if (!choices.length) continue;
+    if (!choices.some(el => el.type === 'checkbox' || el.getAttribute('role') === 'checkbox')) continue;
+
+    const key = answerKey(b);
+    if (key.length) continue;
+
+    const controls = [...idMap.entries()]
+      .filter(([, el]) => b.contains(el))
+      .map(([id, el]) => `${describe(el, id)} option="${optionText(el)}"`)
+      .join('\n');
+    const images = snap?.images?.filter(im => String(im.alt || '').includes(`Q${i + 1}:`) ) || [];
+
+    let p = null;
+    try {
+      p = await callModel(
+        `Verify exactly this one Google Forms question. Do not use any other question.
+
+QUESTION ${i + 1}: ${questionTitle(b)}
+
+CONTROLS:
+${controls}
+
+Rules:
+- Emit one "check" step for each and only the correct option.
+- For radio questions emit exactly one "check" step.
+- For checkbox/multi-select questions emit only true statements.
+- Use only an id from CONTROLS.
+- If the answer cannot be proved, emit no steps.
+- Never invent a name or personal value.`,
+        images
+      );
+    } catch (e) {
+      if (cancelled) throw e;
+      continue;
+    }
+
+    let verified = null;
+    try {
+      verified = await callModel(
+        `SECOND AND FINAL verification of QUESTION ${i + 1}. Re-solve it independently.
+Use only the controls and image for this question.
+
+DRAFT:
+${JSON.stringify(p, null, 1)}
+
+CONTROLS:
+${controls}
+
+Return only the verified steps. No extra checks.`,
+        images
+      );
+    } catch (e) {
+      if (cancelled) throw e;
+      continue;
+    }
+
+    const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
+    const isRadio = choices.some(el => el.type === 'radio' || el.getAttribute('role') === 'radio');
+    const verifiedSteps = (verified?.steps || [])
+      .filter(s => s && s.action === 'check' && blockIds.has(String(s.id)));
+    const unique = [];
+    const seen = new Set();
+    for (const s of verifiedSteps) {
+      const id = String(s.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      unique.push({ action: 'check', id, value: 'true', label: s.label || optionText(idMap.get(id)), why: s.why || 'verified for this question' });
+      if (isRadio) break;
+    }
+
+    steps = steps.filter(s => !blockIds.has(String(s.id)));
+    steps.push(...unique);
+  }
+  steps.sort((a, b) => {
+    const ai = idMap.has(String(a.id)) ? Number(a.id) || 0 : 0;
+    const bi = idMap.has(String(b.id)) ? Number(b.id) || 0 : 0;
+    return ai - bi;
+  });
+}
+
 function reconcileFormsAnswerKey() {
   if (adapter?.id !== 'forms') return;
 
