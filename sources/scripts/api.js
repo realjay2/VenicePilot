@@ -67,7 +67,7 @@ if (!gstore.shared) {
 /* ═══════════════════════ config ═══════════════════════ */
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
-const MODEL = 'gemini-4-hydrogen';
+const MODEL = 'gemini-3.5-flash-lite';
 const APP_VERSION = '1.0.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
@@ -2699,7 +2699,7 @@ function sectionHTML(name) {
       <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
       <label class="f">Model<span class="num">locked</span></label>
       <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
-      <div class="hint">Fixed to Gemini 4 Hydrogen. Busy or missing models fall through to Flash, then 2.0 Flash.</div>
+      <div class="hint">Fixed to Gemini 3.5 Flash Lite. Busy or missing models fall through to Flash, then 2.0 Flash.</div>
       ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
@@ -3073,7 +3073,7 @@ If a document image is attached, read it — it is part of the content.`;
 
 /* ── rate limiting: pacing, backoff, model fallback ── */
 const FALLBACK_MODELS = [
-  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
   'gemini-2.0-flash'
@@ -3086,6 +3086,14 @@ async function paceGate() {
   const wait = MIN_GAP - (Date.now() - lastRequestAt);
   if (wait > 0) await sleep(wait);
   lastRequestAt = Date.now();
+}
+
+async function cancellableDelay(ms) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    if (cancelled) throw new Error('Cancelled.');
+    await sleep(Math.min(250, end - performance.now()));
+  }
 }
 
 function modelChain() {
@@ -3145,6 +3153,13 @@ async function requestOnce(model, parts, timeoutMs) {
       if (cancelled) throw new Error('Cancelled.');
       const err = new Error('Request timed out.');
       err.retryable = true;
+      err.status = 408;
+      throw err;
+    }
+    if (e instanceof TypeError || /fetch|network|offline/i.test(e?.message || '')) {
+      const err = new Error('Network hiccup.');
+      err.retryable = true;
+      err.status = 0;
       throw err;
     }
     throw e;
@@ -3164,13 +3179,13 @@ async function callModel(userText, images = []) {
   parts.push({ text: userText });
 
   const chain = modelChain();
-  const budgetEnd = Date.now() + 180000;
+  const budgetEnd = Date.now() + 90000;
   let lastErr = null;
 
   for (let mi = 0; mi < chain.length; mi++) {
     const model = chain[mi];
 
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       if (cancelled) throw new Error('Cancelled.');
       if (Date.now() > budgetEnd) {
         throw lastErr || new Error('The service stayed busy for three minutes — try again shortly.');
@@ -3180,18 +3195,19 @@ async function callModel(userText, images = []) {
       if (attempt > 0 || mi > 0) setBusy(true);
 
       try {
-        return await requestOnce(model, parts, 60000);
+        return await requestOnce(model, parts, 25000);
       } catch (e) {
         lastErr = e;
         if (e.modelMissing) break;
-        if (e.fatal || !e.retryable) throw e;
+        if (e.fatal) throw e;
+        if (!e.retryable && e.status) throw e;
 
-        const wait = Math.min(20000, e.retryAfter || (900 * 2 ** attempt + Math.random() * 500));
+        const wait = Math.min(8000, e.retryAfter || (700 * 2 ** attempt + Math.random() * 300));
         const why = e.status === 429 ? 'Rate limited'
           : e.status === 503 || e.status === 500 ? 'Service busy'
           : 'Network hiccup';
         setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
-        await sleep(wait);
+        await cancellableDelay(wait);
       }
     }
 
