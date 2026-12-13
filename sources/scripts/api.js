@@ -693,10 +693,10 @@ async function ensureGlass() {
       refraction: 0.007, aberration: 0,
       bevelDepth: 0.084, bevelWidth: 0.108,
       frost: 4.2, shadow: false, specular: true,
-      reveal: 'none', tilt: true, tiltFactor: 5, tiltEase: 1000,
-      draggable: false, interaction: 'fluid',
-      interactionStrength: 0.5, interactionRadius: 0.64,
-      interactionViscosity: 0.5, magnify: 1.3,
+      reveal: 'none', tilt: false, tiltFactor: 0, tiltEase: 0,
+      draggable: false, interaction: 'none',
+      interactionStrength: 0, interactionRadius: 0,
+      interactionViscosity: 0, magnify: 1,
       tint: 'rgba(0,0,0,0.32)'
     });
     if (!lens || epoch !== glassEpoch || !panel || cfg.theme !== 'glass' ||
