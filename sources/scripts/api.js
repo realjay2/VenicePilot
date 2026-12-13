@@ -78,7 +78,8 @@ const DEFAULTS = {
   includeText: true, includeImages: true,
   review: true, autoRounds: true, typeSpeed: 0,
   silentAnswers: false, autoSubmit: false,
-  theme: 'glass', motion: true, quizDelay: 120
+  theme: 'glass', motion: true, quizDelay: 120,
+  transparency: 92
 };
 
 const store = {
@@ -104,11 +105,12 @@ gstore.subscribe?.((key, value) => {
       incoming.model = MODEL;
       incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
       incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
+      incoming.transparency = Math.max(20, Math.min(100, Number(incoming.transparency) || 92));
       cfg = incoming;
       if (!settingsOpen) draft = { ...cfg };
       applyTheme();
       if (settingsOpen && body) {
-        const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion' };
+        const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency' };
         for (const [id, keyName] of Object.entries(fields)) {
           const el = settingsBody?.querySelector('#' + id) || body?.querySelector('#' + id);
           if (!el || document.activeElement === el) continue;
@@ -262,16 +264,28 @@ const CSS = `
 .vpp-root *::before, .vpp-root *::after { box-sizing: border-box; }
 
 .vpp-root .wrap {
-  position: fixed; top: 12px; right: 12px; bottom: 12px; width: 380px;
-  height: calc(100vh - 24px); max-height: none; display: flex; flex-direction: column;
+  position: fixed; top: 12px; right: 12px; width: 360px;
+  height: min(620px, calc(100vh - 24px)); max-height: calc(100vh - 24px); display: flex; flex-direction: column;
   border-radius: 14px; overflow: hidden; color: var(--ink);
-  background: rgba(18,20,28,.94);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
+  background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  backdrop-filter: blur(18px) saturate(155%);
   border: 1px solid var(--line-2);
   box-shadow: 0 34px 80px -28px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.14);
   z-index: 2147483000; pointer-events: auto !important;
   animation: vppPopIn .22s cubic-bezier(.22,1,.36,1);
+}
+.vpp-root.glass-mode .wrap {
+  background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border-color: rgba(205,215,255,.24);
+  box-shadow: 0 34px 90px -28px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.18);
+}
+.vpp-root.glass-mode .settings-drawer {
+  background: rgba(18,20,28,var(--vpp-bg-alpha, .92));
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
 }
 @keyframes vppPopIn { from { transform: translateY(-8px) scale(.985); } }
 
@@ -714,7 +728,11 @@ function dropGlass() {
 function applyTheme() {
   if (!host) return;
   host.classList.toggle('dark', cfg.theme === 'dark');
+  host.classList.toggle('glass-mode', cfg.theme === 'glass');
   host.classList.toggle('no-motion', !cfg.motion);
+  const alpha = Math.max(20, Math.min(100, Number(cfg.transparency) || 92)) / 100;
+  panel?.style.setProperty('--vpp-bg-alpha', alpha.toFixed(2));
+  if (panel) panel.style.setProperty('--vpp-alpha', alpha.toFixed(2));
   if (cfg.theme === 'glass') {
     glassWanted = true;
     setTimeout(ensureGlass, 60);
@@ -805,13 +823,23 @@ async function checkForUpdate(manual = false) {
 /* ═══════════════════════ placement ═══════════════════════ */
 function placePanel() {
   if (!panel || panel.style.display === 'none') return;
-  panel.style.left = 'auto';
-  panel.style.right = '12px';
-  panel.style.top = '12px';
-  panel.style.bottom = '12px';
-  panel.style.width = innerWidth <= 520 ? 'calc(100vw - 24px)' : '380px';
-  panel.style.height = 'calc(100vh - 24px)';
-  pos = { left: Math.max(12, innerWidth - (innerWidth <= 520 ? innerWidth - 12 : 392)), top: 12 };
+  const w = innerWidth <= 520 ? innerWidth - 24 : 360;
+  const h = Math.min(620, innerHeight - 24);
+  panel.style.width = w + 'px';
+  panel.style.height = h + 'px';
+  if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+    const left = Math.min(Math.max(12, pos.left), Math.max(12, innerWidth - w - 12));
+    const top = Math.min(Math.max(12, pos.top), Math.max(12, innerHeight - h - 12));
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.left = left + 'px';
+    panel.style.top = top + 'px';
+  } else {
+    panel.style.left = Math.max(12, innerWidth - w - 12) + 'px';
+    panel.style.right = 'auto';
+    panel.style.top = '12px';
+    panel.style.bottom = 'auto';
+  }
 }
 
 function reveal() {
@@ -2404,6 +2432,7 @@ function build() {
     b.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
     b.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
   });
+  drag(panel.querySelector('header'), panel);
   document.documentElement.appendChild(host);
   applyTheme();
 }
@@ -2575,6 +2604,8 @@ function sectionHTML(name) {
       <button data-theme="dark" class="${draft.theme === 'dark' ? 'on' : ''}"><span class="sw dark"></span>Dark</button>
     </div>
     <div class="hint">Glass refracts the page behind the panel. Dark is flat and cheaper to render.</div>
+    ${slider('op', 'Transparency', draft.transparency, 20, 100, 1, '%')}
+    <div class="hint">Lower makes the panel more see-through. Higher makes it more solid.</div>
     <label class="chk"><input type="checkbox" id="mo" ${draft.motion ? 'checked' : ''}> Animations and transitions</label>
     <div class="row" style="margin-top:2px"><button class="btn ghost" id="reset">${icon('refresh')} Reset all settings</button></div>
     <div class="hint">The panel remembers where you left it, on every site.</div>`;
@@ -2588,12 +2619,16 @@ function wireSection(name) {
       draft[key] = kind === 'check' ? el.checked : Number(el.value);
       if (kind !== 'check') {
         const v = settingsBody?.querySelector('#' + id + 'v');
-        if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : '');
+        if (v) v.textContent = el.value + (id === 's' || id === 'qd' ? ' ms' : id === 'op' ? '%' : '');
         el.style.setProperty('--p', Math.round(((el.value - el.min) / (el.max - el.min)) * 100) + '%');
       }
       if (key === 'motion') {
         cfg.motion = draft.motion;
         store.write(cfg);
+        applyTheme();
+      }
+      if (key === 'transparency') {
+        cfg.transparency = draft.transparency;
         applyTheme();
       }
     });
@@ -2618,6 +2653,7 @@ function wireSection(name) {
     bind('qd', 'quizDelay', 'range');
   } else {
     bind('mo', 'motion', 'check');
+    bind('op', 'transparency', 'range');
     settingsBody?.querySelectorAll('[data-theme]').forEach(b => {
       b.onclick = () => {
         draft.theme = b.dataset.theme;
@@ -2696,6 +2732,7 @@ function settings() {
     settingsOpen = false;
     cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
     cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
+    cfg.transparency = Math.max(20, Math.min(100, Number(cfg.transparency) || 92));
     cfg.apiKey = (cfg.apiKey || '').trim();
     store.write(cfg);
     draft = { ...cfg };
