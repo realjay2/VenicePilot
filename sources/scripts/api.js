@@ -65,7 +65,7 @@ if (!gstore.shared) {
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
 const MODEL = 'gemini-3.8-flash';
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
@@ -78,7 +78,7 @@ const DEFAULTS = {
   includeText: true, includeImages: true,
   review: true, autoRounds: true, typeSpeed: 0,
   silentAnswers: false, autoSubmit: false,
-  theme: 'glass', motion: true, quizDelay: 120,
+  theme: 'glass', motion: true, quizDelay: 100,
   transparency: 92, panelWidth: 440
 };
 
@@ -256,6 +256,7 @@ const savePos = () => {
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const yieldTick = () => sleep(0);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
 const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -270,7 +271,7 @@ function sourceHash(src) {
   return (h >>> 0).toString(16);
 }
 
-async function waitFor(fn, ms = 1300, step = 55) {
+async function waitFor(fn, ms = 1000, step = 28) {
   const end = performance.now() + ms;
   while (performance.now() < end) {
     if (fn()) return true;
@@ -789,7 +790,7 @@ function glassByScript() {
     s.onload = () => glassReady() ? res(window.liquidGL) : rej(new Error('no global'));
     s.onerror = () => rej(new Error('script blocked'));
     (document.head || document.documentElement).appendChild(s);
-    setTimeout(() => rej(new Error('script timeout')), 7000);
+    setTimeout(() => rej(new Error('script timeout')), 5000);
   });
 }
 
@@ -842,7 +843,7 @@ async function ensureGlass() {
     }
     glassLens = lens;
     panel.classList.add('gl');
-    setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 240);
+    setTimeout(() => { try { panel.style.removeProperty('opacity'); } catch {} }, 200);
   } catch {
     glassLens = null;
   } finally {
@@ -874,7 +875,7 @@ function applyTheme() {
   if (panel) panel.style.setProperty('--vpp-alpha', alpha.toFixed(2));
   if (cfg.theme === 'glass') {
     glassWanted = true;
-    setTimeout(ensureGlass, 60);
+    setTimeout(ensureGlass, 40);
   } else {
     dropGlass();
   }
@@ -912,7 +913,7 @@ async function applyPayloadUpdate(src, remoteVersion) {
       </div>`);
   }
 
-  await sleep(350);
+  await sleep(150);
   try { abortAll(); } catch {}
   try { clearMarks(); clearTint(); } catch {}
   try { dropGlass(); } catch {}
@@ -966,8 +967,10 @@ async function checkForUpdate(manual = false) {
     if (!knownHash) {
       try { gstore.set(UPDATE_HASH_KEY, remoteHash); } catch {}
     }
+    const newer = isNewerVersion(remoteVersion, APP_VERSION);
+    const same = remoteVersion === APP_VERSION;
     const hashChanged = !!knownHash && knownHash !== remoteHash;
-    if (isNewerVersion(remoteVersion, APP_VERSION) || hashChanged) {
+    if (newer || (same && hashChanged)) {
       await applyPayloadUpdate(src, remoteVersion);
     } else if (manual && body && panel?.style.display !== 'none') {
       const ctx = root.getElementById('ctx');
@@ -1196,21 +1199,23 @@ async function collectImages(scope, max = 3) {
   const imgs = [...scope.querySelectorAll('img')]
     .filter(i => !host?.contains(i) && !/\.svg(\?|$)/i.test(i.getAttribute('src') || ''))
     .slice(0, max);
+  if (!imgs.length) return [];
 
-  const out = [];
-  for (const img of imgs) {
-    if (!(img.currentSrc || img.src) || img.naturalWidth < 60) {
-      try { img.scrollIntoView({ block: 'center' }); } catch {}
-      await sleep(220);
-    }
-    if (visible(img) && img.naturalWidth >= 48) {
-      const rec = { alt: (img.alt || '').trim(), data: null, mime: null };
-      const got = await fetchAsImage(img.currentSrc || img.src);
-      if (got) { rec.mime = got.mime; rec.data = got.data; }
-      if (rec.alt || rec.data) out.push(rec);
-    }
+  const lazy = imgs.filter(i => !(i.currentSrc || i.src) || i.naturalWidth < 60);
+  if (lazy.length) {
+    for (const img of lazy) { try { img.scrollIntoView({ block: 'center' }); } catch {} }
+    await sleep(90);
   }
-  return out;
+
+  const recs = await Promise.all(imgs.map(async img => {
+    if (!visible(img) || img.naturalWidth < 48) return null;
+    const alt = (img.alt || '').trim();
+    const got = await fetchAsImage(img.currentSrc || img.src);
+    if (!got && !alt) return null;
+    return { alt, mime: got?.mime || null, data: got?.data || null };
+  }));
+
+  return recs.filter(Boolean);
 }
 
 async function typeIntoInput(el, text) {
@@ -1219,18 +1224,20 @@ async function typeIntoInput(el, text) {
   const set = Object.getOwnPropertyDescriptor(proto, 'value').set;
 
   const slow = cfg.typeSpeed > 20;
-  const chunk = slow ? 1 : Math.max(6, Math.ceil(text.length / 25));
+  const chunk = slow ? 1 : Math.max(32, Math.ceil(text.length / 8));
 
   let acc = '';
   set.call(el, '');
   el.dispatchEvent(new Event('input', { bubbles: true }));
 
+  let n = 0;
   for (let i = 0; i < text.length; i += chunk) {
     const piece = text.slice(i, i + chunk);
     acc += piece;
     set.call(el, acc);
     el.dispatchEvent(new InputEvent('input', { bubbles: true, data: piece, inputType: 'insertText' }));
-    await sleep(slow ? cfg.typeSpeed : 2);
+    if (slow) await sleep(cfg.typeSpeed);
+    else if (++n % 4 === 0) await yieldTick();
   }
 
   el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1276,13 +1283,16 @@ function setNative(el, value) {
 
 async function tap(el) {
   if (!el) return false;
-  try { el.scrollIntoView({ block: 'center' }); } catch {}
-  await sleep(70);
+  const first = el.getBoundingClientRect();
+  if (first.width > 0 && (first.top < 0 || first.bottom > innerHeight || first.left < 0 || first.right > innerWidth)) {
+    try { el.scrollIntoView({ block: 'center' }); } catch {}
+    await yieldTick();
+  }
   const r = el.getBoundingClientRect();
 
   if (r.width < 1 || r.height < 1) {
     try { el.click(); } catch {}
-    await sleep(70);
+    await sleep(24);
     return true;
   }
 
@@ -1297,17 +1307,12 @@ async function tap(el) {
 
   uiEvent(target, 'pointerover', { x, y, pointer: true });
   uiEvent(target, 'mouseover', { x, y });
-  uiEvent(target, 'pointermove', { x, y, pointer: true });
-  uiEvent(target, 'mousemove', { x, y });
-  await sleep(20);
-
   uiEvent(target, 'pointerdown', { x, y, buttons: 1, pointer: true });
   uiEvent(target, 'mousedown', { x, y, buttons: 1 });
-  await sleep(26);
   uiEvent(target, 'pointerup', { x, y, pointer: true });
   uiEvent(target, 'mouseup', { x, y });
   uiEvent(target, 'click', { x, y });
-  await sleep(70);
+  await sleep(30);
   return true;
 }
 
@@ -1326,13 +1331,13 @@ async function setChecked(el, want) {
     const cur = isOn(el);
     if (cur === want) return true;
     await tap(hostEl);
-    await waitFor(() => isOn(el) !== null, 500, 45);
+    await waitFor(() => isOn(el) !== null, 400, 24);
     const now = isOn(el);
     if (now === want) return true;
     if (now === null) return true;
     if (hostEl !== el) {
       await tap(el);
-      await waitFor(() => isOn(el) === want, 400, 45);
+      await waitFor(() => isOn(el) === want, 350, 24);
       if (isOn(el) === want) return true;
     }
   }
@@ -1349,20 +1354,20 @@ async function answerTap(el) {
 
 async function dragTo(src, dst) {
   src.scrollIntoView({ block: 'center' });
-  await sleep(100);
+  await sleep(50);
   const a = src.getBoundingClientRect(), b = dst.getBoundingClientRect();
   const from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
   const to = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
 
   uiEvent(src, 'pointerdown', { x: from.x, y: from.y, buttons: 1, pointer: true });
   uiEvent(src, 'mousedown', { x: from.x, y: from.y, buttons: 1 });
-  const stepsN = 14;
+  const stepsN = 10;
   for (let i = 1; i <= stepsN; i++) {
     const x = from.x + (to.x - from.x) * (i / stepsN);
     const y = from.y + (to.y - from.y) * (i / stepsN);
     uiEvent(document, 'pointermove', { x, y, buttons: 1, pointer: true });
     uiEvent(dst, 'mousemove', { x, y, buttons: 1 });
-    await sleep(12);
+    await sleep(6);
   }
   uiEvent(dst, 'pointerup', { x: to.x, y: to.y, pointer: true });
   uiEvent(dst, 'mouseup', { x: to.x, y: to.y });
@@ -1377,7 +1382,7 @@ async function dragTo(src, dst) {
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
     } catch {}
   }
-  await sleep(110);
+  await sleep(50);
 }
 
 const EDITOR_SEL = ['.kix-appview-editor', '.kix-appview', '#docs-editor', '.docs-editor-container'];
@@ -1472,6 +1477,8 @@ function docLines() {
 async function docTextDeep() {
   const sc = docScroller();
   if (!sc) return docText();
+  const span = (sc.scrollHeight || 0) - (sc.clientHeight || 0);
+  if (span < 120) return docText();
 
   const seen = new Map();
   const harvest = () => {
@@ -1485,18 +1492,20 @@ async function docTextDeep() {
 
   harvest();
   const start = sc.scrollTop;
-  const stepSize = Math.max(320, Math.floor(sc.clientHeight * 0.8));
+  const stepSize = Math.max(420, Math.floor(sc.clientHeight * 1.1));
   const max = sc.scrollHeight || 0;
 
   for (let y = 0; y < max; y += stepSize) {
     if (cancelled) break;
     sc.scrollTop = y;
-    await sleep(70);
+    await sleep(28);
     harvest();
   }
-  if (max) { sc.scrollTop = max; await sleep(90); harvest(); }
+  sc.scrollTop = max;
+  await sleep(36);
+  harvest();
   sc.scrollTop = start;
-  await sleep(70);
+  await sleep(24);
 
   if (!seen.size) return docText();
   return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(e => e[1]).join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -1520,15 +1529,16 @@ async function docImages() {
   }
 
   if (out.length < 3) {
-    for (const el of [...ed.querySelectorAll('.kix-image, [class*="image"], [style*="background-image"]')].slice(0, 14)) {
-      if (out.length >= 3) break;
+    const bgs = [...ed.querySelectorAll('.kix-image, [class*="image"], [style*="background-image"]')].slice(0, 14);
+    const urls = [];
+    for (const el of bgs) {
+      if (out.length + urls.length >= 3) break;
       const bg = getComputedStyle(el).backgroundImage || '';
       const m = /url\(["']?(.+?)["']?\)/.exec(bg);
-      if (m) {
-        const got = await fetchAsImage(m[1]);
-        if (got) out.push({ alt: 'picture in the document', mime: got.mime, data: got.data });
-      }
+      if (m) urls.push(m[1]);
     }
+    const got = await Promise.all(urls.map(u => fetchAsImage(u)));
+    for (const g of got) { if (g) out.push({ alt: 'picture in the document', mime: g.mime, data: g.data }); }
   }
 
   if (out.length < 3) {
@@ -1627,20 +1637,20 @@ async function focusEditor(atEnd, anchor) {
   };
 
   aim();
-  await sleep(60);
+  await sleep(28);
 
   for (let i = 0; i < 3; i++) {
     try { frame.focus(); } catch {}
     try { frame.contentWindow.focus(); } catch {}
     try { fb.focus(); } catch {}
-    await sleep(40);
+    await sleep(22);
     if (proxyFocused(frame, fb)) break;
     aim();
-    await sleep(60);
+    await sleep(28);
   }
 
   setProxyCaret(fb);
-  if (atEnd) { keyOn(fb, 'End', 'End', 35, true); await sleep(100); }
+  if (atEnd) { keyOn(fb, 'End', 'End', 35, true); await sleep(60); }
   return fb;
 }
 
@@ -1652,14 +1662,14 @@ async function typeKeys(fb, text) {
       for (const t of ['keydown', 'keyup']) {
         fb.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
       }
-      await sleep(5);
+      await yieldTick();
     } else {
       const code = ch.charCodeAt(0);
       const init = { key: ch, keyCode: code, which: code, charCode: code, bubbles: true, cancelable: true };
       fb.dispatchEvent(new KeyboardEvent('keydown', init));
       fb.dispatchEvent(new KeyboardEvent('keypress', init));
       fb.dispatchEvent(new KeyboardEvent('keyup', init));
-      if (i % 4 === 3) await sleep(1);
+      if (i % 6 === 5) await yieldTick();
     }
   }
 }
@@ -1688,27 +1698,27 @@ async function docsInsert(text, atEnd) {
 
   const attempt = async (fn, ms) => {
     try { await fn(); } catch { return false; }
-    return waitFor(landed, ms, 35);
+    return waitFor(landed, ms, 24);
   };
 
   if (await attempt(() => {
     fb.dispatchEvent(new InputEvent('beforeinput', {
       bubbles: true, cancelable: true, inputType: 'insertText', data: text
     }));
-  }, 420)) return true;
+  }, 260)) return true;
 
   if (await attempt(async () => {
     fb = await refocus();
     fb.ownerDocument.execCommand('insertText', false, text);
-  }, 420)) return true;
+  }, 260)) return true;
 
-  if (await attempt(async () => { fb = await refocus(); await typeKeys(fb, text); }, 1800)) return true;
+  if (await attempt(async () => { fb = await refocus(); await typeKeys(fb, text); }, 1200)) return true;
 
   if (await attempt(() => {
     const dt = new DataTransfer();
     dt.setData('text/plain', text);
     fb.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
-  }, 600)) return true;
+  }, 380)) return true;
 
   const lines = String(text).split('\n');
   for (let i = 0; i < lines.length; i++) {
@@ -1718,16 +1728,16 @@ async function docsInsert(text, atEnd) {
       let done = false;
       try { done = fb.ownerDocument.execCommand('insertText', false, lines[i]); } catch {}
       if (!done) await typeKeys(fb, lines[i]);
-      await sleep(16);
+      await sleep(6);
     }
     if (i < lines.length - 1) {
       fb.dispatchEvent(new InputEvent('beforeinput', {
         bubbles: true, cancelable: true, inputType: 'insertParagraph', data: null
       }));
-      await sleep(22);
+      await sleep(10);
     }
   }
-  return waitFor(landed, 900, 35);
+  return waitFor(landed, 700, 24);
 }
 
 async function docReplaceBlank(id, value, hint) {
@@ -1752,40 +1762,40 @@ async function docReplaceBlank(id, value, hint) {
   const rawLen = Math.max(1, (pick.line.textContent || '').length);
   const cx = r.left + Math.min(r.width - 3, Math.max(3, ((pick.start + pick.len / 2) / rawLen) * r.width));
   docClickAt(cx, r.top + r.height / 2);
-  await sleep(70);
+  await sleep(30);
 
   const selText = () => String(frame.contentDocument.getSelection?.() || '').replace(/\u200b/g, '').trim();
 
   for (let i = 0; i < pick.len; i++) {
     keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
-    if (i % 10 === 9) await sleep(3);
+    if (i % 12 === 11) await yieldTick();
   }
-  await sleep(60);
+  await sleep(30);
 
   let selected = selText();
 
   if (!/^_{2,}$/.test(selected)) {
     keyOn(fb, 'Home', 'Home', 36, false, false);
-    await sleep(60);
+    await sleep(30);
     for (let i = 0; i < pick.start; i++) {
       keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
-      if (i % 14 === 13) await sleep(3);
+      if (i % 16 === 15) await yieldTick();
     }
-    await sleep(50);
+    await sleep(26);
     for (let i = 0; i < pick.len; i++) {
       keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, true);
-      if (i % 10 === 9) await sleep(3);
+      if (i % 12 === 11) await yieldTick();
     }
-    await sleep(60);
+    await sleep(30);
     selected = selText();
   }
 
   if (!/^_{2,}$/.test(selected)) {
     for (let i = 0; i < pick.len; i++) {
       keyOn(fb, 'Delete', 'Delete', 46, false, false);
-      if (i % 10 === 9) await sleep(3);
+      if (i % 12 === 11) await yieldTick();
     }
-    await sleep(60);
+    await sleep(30);
   }
 
   const probe = flat(value).slice(0, 16);
@@ -1796,13 +1806,13 @@ async function docReplaceBlank(id, value, hint) {
   fb.dispatchEvent(new InputEvent('beforeinput', {
     bubbles: true, cancelable: true, inputType: 'insertText', data: value
   }));
-  if (await waitFor(landed, 700, 35)) return true;
+  if (await waitFor(landed, 420, 24)) return true;
 
   try { fb.ownerDocument.execCommand('insertText', false, value); } catch {}
-  if (await waitFor(landed, 500, 35)) return true;
+  if (await waitFor(landed, 320, 24)) return true;
 
   await typeKeys(fb, value);
-  return waitFor(landed, 700, 35);
+  return waitFor(landed, 450, 24);
 }
 
 function reconcileDocBlanks() {
@@ -1920,11 +1930,11 @@ async function openFormatTextMenu() {
     || [...document.querySelectorAll('[role=button][aria-label]')].find(b => /^format$/i.test(b.getAttribute('aria-label') || ''));
   if (!fmt) throw new Error('Format menu not found');
   await tap(fmt);
-  await sleep(280);
+  await sleep(170);
   const text = menuItem(/^text\b/i);
   if (!text) throw new Error('Format → Text not found');
   await tap(text);
-  await sleep(280);
+  await sleep(170);
 }
 
 async function docsFormat(action, value, prevValue) {
@@ -1935,9 +1945,9 @@ async function docsFormat(action, value, prevValue) {
 
   try { frame.focus(); } catch {}
   try { fb.focus(); } catch {}
-  await sleep(50);
+  await sleep(28);
 
-  if (action === 'selectAll') { keyOn(fb, 'a', 'KeyA', 65, true); await sleep(150); return true; }
+  if (action === 'selectAll') { keyOn(fb, 'a', 'KeyA', 65, true); await sleep(90); return true; }
 
   const selText = () => String(frame.contentDocument.getSelection?.() || '');
   if (!selText()) {
@@ -1948,10 +1958,10 @@ async function docsFormat(action, value, prevValue) {
         const n = Math.min(240, String(prevValue).length);
         for (let i = 0; i < n; i++) {
           keyOn(fb, 'ArrowLeft', 'ArrowLeft', 37, false, true);
-          if (i % 16 === 15) await sleep(3);
+          if (i % 20 === 19) await yieldTick();
         }
       }
-      await sleep(110);
+      await sleep(70);
     } else {
       await focusEditor(false);
     }
@@ -1963,25 +1973,25 @@ async function docsFormat(action, value, prevValue) {
     const btn = toolbarBtn(label);
     if (btn) await tap(btn);
     else keyOn(fb, key, `Key${key.toUpperCase()}`, code, true);
-    await sleep(140);
+    await sleep(90);
   } else if (action === 'highlight') {
     const btn = toolbarBtn('Highlight color') || toolbarBtn('Highlight');
     if (btn) {
       await tap(btn);
-      await sleep(280);
+      await sleep(170);
     } else {
       await openFormatTextMenu();
       const hl = menuItem(/highlight/i);
       if (!hl) throw new Error('highlight control not found');
       await tap(hl);
-      await sleep(300);
+      await sleep(180);
     }
     const swatch = [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)
       .find(c => /yellow/i.test(c.getAttribute('aria-label') || c.title || ''))
       || [...document.querySelectorAll('.goog-palette-cell, [role=menuitemradio]')].filter(visible)[0];
     if (!swatch) throw new Error('colour palette did not open');
     await tap(swatch);
-    await sleep(160);
+    await sleep(100);
   } else if (action === 'heading') {
     const want = norm(value || 'heading 1');
     const combo = document.querySelector('[role=combobox][aria-label*="style" i], [aria-label*="Styles" i][role=combobox]')
@@ -1989,22 +1999,22 @@ async function docsFormat(action, value, prevValue) {
     let applied = false;
     if (combo) {
       await tap(combo);
-      await sleep(260);
+      await sleep(160);
       const items = [...document.querySelectorAll('[role=option], [role=menuitemradio]')].filter(visible);
       const hit = items.find(i => norm(i.innerText || i.textContent) === want)
         || items.find(i => norm(i.innerText || i.textContent).includes(want));
-      if (hit) { await tap(hit); await sleep(200); applied = true; }
+      if (hit) { await tap(hit); await sleep(120); applied = true; }
     }
     if (!applied) {
       await openFormatTextMenu();
       const styles = menuItem(/^styles\b/i) || menuItem(/heading/i);
       if (!styles) throw new Error(`style "${value}" not found`);
       await tap(styles);
-      await sleep(250);
+      await sleep(150);
       const pickItem = menuItem(new RegExp(want.replace(/[^\w ]/g, ''), 'i')) || menuItem(/heading/i);
       if (!pickItem) throw new Error(`style "${value}" not found`);
       await tap(pickItem);
-      await sleep(200);
+      await sleep(120);
     }
   } else {
     throw new Error(`unknown format ${action}`);
@@ -2012,13 +2022,13 @@ async function docsFormat(action, value, prevValue) {
 
   try { fb.focus(); } catch {}
   keyOn(fb, 'ArrowRight', 'ArrowRight', 39, false, false);
-  await sleep(60);
+  await sleep(40);
   return true;
 }
 
 const genericAdapter = {
   id: 'web', label: 'Web page', iconName: 'search', keepSubmit: true,
-  pace: { before: 60, after: 70 },
+  pace: { before: 14, after: 16 },
   note: 'Any site. Questions are grouped with the controls that answer them.',
   blocks() {
     const cands = [...document.querySelectorAll(
@@ -2099,7 +2109,7 @@ const genericAdapter = {
 
 const docsAdapter = {
   id: 'docs', label: 'Google Docs', iconName: 'doc',
-  pace: { before: 25, after: 55 },
+  pace: { before: 8, after: 12 },
   note: 'Reads the entire document and fills the ____ gaps in place; only material that is not already there gets appended.',
   noIdActions: ['insert', 'type', 'replace'],
   scan() {
@@ -2163,7 +2173,7 @@ const slidesAdapter = {
   async typeInto(el, text, atEnd, replace) {
     if (!el.isContentEditable) {
       el.click();
-      await sleep(160);
+      await sleep(110);
       const box = document.querySelector('.sketchy-text-content[contenteditable="true"], [contenteditable="true"]');
       if (box) el = box;
     }
@@ -2177,7 +2187,7 @@ const slidesAdapter = {
 
 const sheetsAdapter = {
   id: 'sheets', label: 'Google Sheets', iconName: 'type', fast: true,
-  pace: { before: 35, after: 50 },
+  pace: { before: 10, after: 14 },
   note: 'Canvas grid — the formula bar is the write target, Enter commits.',
   scan() {
     const bar = document.querySelector('#t-formula-bar-input, .waffle-name-box');
@@ -2269,7 +2279,7 @@ function choiceControls(block) {
 
 const formsAdapter = {
   id: 'forms', label: 'Google Forms', iconName: 'doc', fast: true,
-  pace: { before: 25, after: 40 },
+  pace: { before: 8, after: 12 },
   note: 'One block per question: a Q line carrying the question text and its option count, then its controls with option text.',
   scan() {
     idMap = new Map();
@@ -2347,17 +2357,13 @@ const formsAdapter = {
   async images(scope) {
     if (!cfg.includeImages || !scope) return [];
     const blocks = [...scope.querySelectorAll(Q_BLOCK)];
-    const out = [];
-    for (let i = 0; i < blocks.length && out.length < 24; i++) {
-      const b = blocks[i];
-      if (b.querySelector('img')) {
-        const q = questionTitle(b).slice(0, 100);
-        for (const f of await collectImages(b, 12)) {
-          out.push({ ...f, alt: `IMAGE for Q${i + 1}: ${q}${f.alt ? ` — ${f.alt}` : ''}` });
-        }
-      }
-    }
-    return out;
+    const parts = await Promise.all(blocks.map(async (b, i) => {
+      if (!b.querySelector('img')) return [];
+      const q = questionTitle(b).slice(0, 100);
+      const got = await collectImages(b, 12);
+      return got.map(f => ({ ...f, alt: `IMAGE for Q${i + 1}: ${q}${f.alt ? ` — ${f.alt}` : ''}` }));
+    }));
+    return parts.flat().slice(0, 24);
   },
   blocks() {
     return [...document.querySelectorAll(Q_BLOCK)].filter(x => !host?.contains(x));
@@ -2393,8 +2399,8 @@ const ADVANCE_RE = /^(next|continue|submit|check|skip|done|enter|go on|submit an
 
 const quizAdapter = {
   id: 'quiz', label: 'Live quiz', iconName: 'play', auto: true,
-  pace: { before: 80, after: 100 },
-  paceFor() { return { before: 80, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
+  pace: { before: 24, after: 100 },
+  paceFor() { return { before: 24, after: Math.max(0, Math.min(900, cfg.quizDelay)) }; },
   note: 'One question at a time. Options are listed as "option" and a text answer box as "field". Answer, then advance if an advance control is listed.',
   scan() {
     idMap = new Map();
@@ -3165,20 +3171,28 @@ const FALLBACK_MODELS = [
   'gemini-3.5-flash-lite'
 ];
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
-const MIN_GAP = 550;
-let lastRequestAt = 0;
+const REQ_TIMEOUT = 16000;
+const HEDGE_DELAY = 2000;
+const CONCURRENCY = 5;
 
-async function paceGate() {
-  const wait = MIN_GAP - (Date.now() - lastRequestAt);
-  if (wait > 0) await sleep(wait);
-  lastRequestAt = Date.now();
+let activeSlots = 0;
+const slotQueue = [];
+
+function acquire() {
+  if (activeSlots < CONCURRENCY) { activeSlots++; return Promise.resolve(); }
+  return new Promise(res => slotQueue.push(res));
+}
+
+function release() {
+  const next = slotQueue.shift();
+  if (next) next(); else activeSlots--;
 }
 
 async function cancellableDelay(ms) {
   const end = performance.now() + ms;
   while (performance.now() < end) {
     if (cancelled) throw new Error('Cancelled.');
-    await sleep(Math.min(250, end - performance.now()));
+    await sleep(Math.min(150, end - performance.now()));
   }
 }
 
@@ -3196,12 +3210,12 @@ function apiError(message, status, headers) {
   return e;
 }
 
-async function requestOnce(model, parts, timeoutMs) {
+function once(model, parts, timeoutMs) {
   const ctl = new AbortController();
   activeAborts.add(ctl);
   const timer = setTimeout(() => { try { ctl.abort(); } catch {} }, timeoutMs);
 
-  try {
+  const pr = (async () => {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`,
       {
@@ -3234,12 +3248,13 @@ async function requestOnce(model, parts, timeoutMs) {
     const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
     if (!raw) throw new Error('Model returned nothing.');
     return JSON.parse(raw.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim());
-  } catch (e) {
+  })().catch(e => {
     if (e?.name === 'AbortError') {
       if (cancelled) throw new Error('Cancelled.');
       const err = new Error('Request timed out.');
       err.retryable = true;
       err.status = 408;
+      err.aborted = true;
       throw err;
     }
     if (e instanceof TypeError || /fetch|network|offline/i.test(e?.message || '')) {
@@ -3249,10 +3264,47 @@ async function requestOnce(model, parts, timeoutMs) {
       throw err;
     }
     throw e;
-  } finally {
-    clearTimeout(timer);
-    activeAborts.delete(ctl);
-  }
+  });
+
+  const done = () => { clearTimeout(timer); activeAborts.delete(ctl); };
+  pr.then(done, done);
+  pr.ctl = ctl;
+  return pr;
+}
+
+async function requestOnce(model, parts, timeoutMs) {
+  const ctls = [];
+  const errs = [];
+  let pending = 0, settled = false;
+  let resolveFn, rejectFn;
+  const out = new Promise((res, rej) => { resolveFn = res; rejectFn = rej; });
+
+  const launch = () => {
+    if (settled) return;
+    pending++;
+    const pr = once(model, parts, timeoutMs);
+    ctls.push(pr.ctl);
+    pr.then(
+      v => {
+        if (settled) return;
+        settled = true;
+        for (const c of ctls) { if (c !== pr.ctl) { try { c.abort(); } catch {} } }
+        resolveFn(v);
+      },
+      e => {
+        pending--;
+        errs.push(e);
+        if (!settled && pending === 0) {
+          settled = true;
+          rejectFn(errs.find(x => x && !x.aborted) || errs[0] || new Error('Request failed.'));
+        }
+      }
+    );
+  };
+
+  launch();
+  const hedge = setTimeout(launch, HEDGE_DELAY);
+  try { return await out; } finally { clearTimeout(hedge); }
 }
 
 async function callModel(userText, images = []) {
@@ -3265,7 +3317,7 @@ async function callModel(userText, images = []) {
   parts.push({ text: userText });
 
   const chain = modelChain();
-  const budgetEnd = Date.now() + 90000;
+  const budgetEnd = Date.now() + 45000;
   let lastErr = null;
 
   for (let mi = 0; mi < chain.length; mi++) {
@@ -3274,27 +3326,34 @@ async function callModel(userText, images = []) {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (cancelled) throw new Error('Cancelled.');
       if (Date.now() > budgetEnd) {
-        throw lastErr || new Error('The service stayed busy for three minutes — try again shortly.');
+        throw lastErr || new Error('The service stayed busy — try again shortly.');
       }
 
-      await paceGate();
-      if (attempt > 0 || mi > 0) setBusy(true);
-
+      let err = null;
+      await acquire();
       try {
-        return await requestOnce(model, parts, 25000);
+        return await requestOnce(model, parts, REQ_TIMEOUT);
       } catch (e) {
-        lastErr = e;
-        if (e.modelMissing) break;
-        if (e.fatal) throw e;
-        if (!e.retryable && e.status) throw e;
-
-        const wait = Math.min(8000, e.retryAfter || (700 * 2 ** attempt + Math.random() * 300));
-        const why = e.status === 429 ? 'Rate limited'
-          : e.status === 503 || e.status === 500 ? 'Service busy'
-          : 'Network hiccup';
-        setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
-        await cancellableDelay(wait);
+        err = e;
+      } finally {
+        release();
       }
+
+      lastErr = err;
+      if (cancelled) throw err;
+      if (err.modelMissing) break;
+      if (err.fatal) throw err;
+      if (!err.retryable && err.status) throw err;
+
+      const wait = err.retryAfter > 900
+        ? Math.min(3000, err.retryAfter)
+        : Math.min(1200, 120 + 220 * attempt + Math.random() * 160);
+      const why = err.status === 429 ? 'Rate limited'
+        : err.status === 503 || err.status === 500 ? 'Service busy'
+        : 'Network hiccup';
+      setBusy(true);
+      setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
+      await cancellableDelay(wait);
     }
 
     if (mi + 1 < chain.length) setStatus(`Switching to ${chain[mi + 1]}…`);
@@ -3356,12 +3415,12 @@ async function waitForNextQuestion(prevSig, ms) {
 
   while (performance.now() < end) {
     if (cancelled) return false;
-    await sleep(200);
+    await sleep(80);
     let s = null;
     try { s = adapter.scan(); } catch {}
     const fresh = s && s.hasQuestion && s.sig && s.sig !== prevSig && s.controls.length >= 2;
     if (fresh) {
-      if (s.sig === last && performance.now() - lastAt > 360) return true;
+      if (s.sig === last && performance.now() - lastAt > 180) return true;
       if (s.sig !== last) { last = s.sig; lastAt = performance.now(); }
     } else {
       last = '';
@@ -3385,7 +3444,7 @@ function showError(e) {
   if (panel && panel.style.display !== 'none') {
     setHTML(body, `<div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
       <div class="hint" style="margin-top:10px">${busy503
-        ? 'It already retried and switched models. Give it a minute, then try again.'
+        ? 'It already retried and switched models. Give it a moment, then try again.'
         : 'Check the API key and that it is allowed from a browser.'}</div>
       <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>`);
     body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
@@ -3475,20 +3534,39 @@ Every chosen id must carry the option= text the step claims.
 No filler text answers.
 Return the corrected full plan, keeping every valid step.`;
 
+function mergePlans(base, a, b) {
+  if (!a && !b) return base;
+  if (!a) return b;
+  if (!b) return a;
+  const keyOf = s => `${s.action}|${s.id || ''}|${s.target || ''}`;
+  const twin = new Map((b.steps || []).map(s => [keyOf(s), s]));
+  const seen = new Set();
+  const merged = [];
+  for (const s of a.steps || []) {
+    const k = keyOf(s);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const t = twin.get(k);
+    merged.push(t && t.value !== undefined && s.value !== undefined && norm(t.value) !== norm(s.value) ? t : s);
+  }
+  for (const s of b.steps || []) {
+    const k = keyOf(s);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(s);
+  }
+  return { ...a, steps: merged };
+}
+
 async function tripleCheck(ctx, plan, images) {
   if (!cfg.review || !plan) return plan;
-  let checked = plan;
-  for (let pass = 1; pass <= 2; pass++) {
-    setStatus(`Triple-check pass ${pass + 1} of 3 — verifying question, control and image`);
-    try {
-      checked = await callModel(REVIEW(ctx, checked), images);
-      if (!checked?.steps) return plan;
-    } catch (e) {
-      if (cancelled) throw e;
-      break;
-    }
-  }
-  return checked;
+  setStatus('Triple-check passes 2 and 3 of 3 — verifying in parallel');
+  const [a, b] = await Promise.all([
+    callModel(REVIEW(ctx, plan), images).catch(e => { if (cancelled) throw e; return null; }),
+    callModel(REVIEW(ctx, plan), images).catch(e => { if (cancelled) throw e; return null; })
+  ]);
+  const merged = mergePlans(plan, a, b);
+  return merged?.steps ? merged : plan;
 }
 
 async function ask(prompt) {
@@ -3552,7 +3630,7 @@ async function autoRun() {
   if (running) {
     cancelled = true;
     abortAll();
-    await sleep(45);
+    await sleep(24);
   }
 
   const id = ++runSeq;
@@ -3629,7 +3707,7 @@ async function autoRun() {
           const ctx2 = ctxFor(next, 'Answer the new question. Pick the correct option.');
           let p2 = null;
           for (let attempt = 0; attempt < 3 && !p2 && !cancelled && id === runSeq; attempt++) {
-            try { p2 = await callModel(ctx2, next.images); } catch { await sleep(500); }
+            try { p2 = await callModel(ctx2, next.images); } catch { await sleep(350); }
           }
           if (!p2) { halted = 'The model did not answer the next question.'; break; }
           steps = (p2.steps || []).filter(s => s && s.action);
@@ -3646,7 +3724,7 @@ async function autoRun() {
           halted = e?.message || 'Something went wrong on the next question.';
           break;
         }
-        await sleep(220);
+        await sleep(120);
       }
     } else if (!silentPreview) {
       for (let pass = 0; pass < 4 && !cancelled && id === runSeq && performance.now() < deadline; pass++) {
@@ -3751,31 +3829,16 @@ function normalizeFormsSteps() {
   }
 }
 
-async function verifyFormsBlocks(snap) {
-  if (adapter?.id !== 'forms' || !steps.length) return;
+async function verifyOne(job, snap) {
+  const { i, b, choices } = job;
+  const controls = [...idMap.entries()]
+    .filter(([, el]) => b.contains(el))
+    .map(([id, el]) => `${describe(el, id)} option="${optionText(el)}"`)
+    .join('\n');
+  const images = snap?.images?.filter(im => String(im.alt || '').includes(`Q${i + 1}:`)) || [];
 
-  const blocks = adapter.blocks();
-  for (let i = 0; i < blocks.length && i < 34; i++) {
-    if (cancelled) return;
-    const b = blocks[i];
-    const choices = [...b.querySelectorAll('input[type=checkbox], [role=checkbox], input[type=radio], [role=radio]')]
-      .filter(visible);
-    if (!choices.length) continue;
-    if (!choices.some(el => el.type === 'checkbox' || el.getAttribute('role') === 'checkbox')) continue;
-
-    const key = answerKey(b);
-    if (key.length) continue;
-
-    const controls = [...idMap.entries()]
-      .filter(([, el]) => b.contains(el))
-      .map(([id, el]) => `${describe(el, id)} option="${optionText(el)}"`)
-      .join('\n');
-    const images = snap?.images?.filter(im => String(im.alt || '').includes(`Q${i + 1}:`) ) || [];
-
-    let p = null;
-    try {
-      p = await callModel(
-        `Verify exactly this one Google Forms question. Do not use any other question.
+  const p = await callModel(
+    `Verify exactly this one Google Forms question. Do not use any other question.
 
 QUESTION ${i + 1}: ${questionTitle(b)}
 
@@ -3789,17 +3852,11 @@ Rules:
 - Use only an id from CONTROLS.
 - If the answer cannot be proved, emit no steps.
 - Never invent a name or personal value.`,
-        images
-      );
-    } catch (e) {
-      if (cancelled) throw e;
-      continue;
-    }
+    images
+  );
 
-    let verified = null;
-    try {
-      verified = await callModel(
-        `SECOND AND FINAL verification of QUESTION ${i + 1}. Re-solve it independently.
+  const verified = await callModel(
+    `SECOND AND FINAL verification of QUESTION ${i + 1}. Re-solve it independently.
 Use only the controls and image for this question.
 
 DRAFT:
@@ -3809,29 +3866,65 @@ CONTROLS:
 ${controls}
 
 Return only the verified steps. No extra checks.`,
-        images
-      );
-    } catch (e) {
-      if (cancelled) throw e;
-      continue;
-    }
+    images
+  );
 
-    const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
-    const isRadio = choices.some(el => el.type === 'radio' || el.getAttribute('role') === 'radio');
-    const verifiedSteps = (verified?.steps || [])
-      .filter(s => s && s.action === 'check' && blockIds.has(String(s.id)));
-    const unique = [];
-    const seen = new Set();
-    for (const s of verifiedSteps) {
-      const id = String(s.id);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      unique.push({ action: 'check', id, value: 'true', label: s.label || optionText(idMap.get(id)), why: s.why || 'verified for this question' });
-      if (isRadio) break;
-    }
+  const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
+  const isRadio = choices.some(el => el.type === 'radio' || el.getAttribute('role') === 'radio');
+  const out = [];
+  const seen = new Set();
+  for (const s of verified?.steps || []) {
+    if (!s || s.action !== 'check' || !blockIds.has(String(s.id))) continue;
+    const id = String(s.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ action: 'check', id, value: 'true', label: s.label || optionText(idMap.get(id)), why: s.why || 'verified for this question' });
+    if (isRadio) break;
+  }
+  return { blockIds, out };
+}
 
-    steps = steps.filter(s => !blockIds.has(String(s.id)));
-    steps.push(...unique);
+async function verifyFormsBlocks(snap) {
+  if (adapter?.id !== 'forms' || !steps.length) return;
+
+  const jobs = [];
+  const blocks = adapter.blocks().slice(0, 34);
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const choices = [...b.querySelectorAll('input[type=checkbox], [role=checkbox], input[type=radio], [role=radio]')]
+      .filter(visible);
+    if (!choices.length) continue;
+    if (!choices.some(el => el.type === 'checkbox' || el.getAttribute('role') === 'checkbox')) continue;
+    if (answerKey(b).length) continue;
+    jobs.push({ i, b, choices });
+  }
+  if (!jobs.length) return;
+
+  setStatus(`Verifying ${jobs.length} question${jobs.length === 1 ? '' : 's'} in parallel…`);
+
+  let cursor = 0, done = 0;
+  const results = [];
+  const worker = async () => {
+    while (cursor < jobs.length) {
+      if (cancelled) return;
+      const job = jobs[cursor++];
+      try {
+        const r = await verifyOne(job, snap);
+        if (r) results.push(r);
+      } catch (e) {
+        if (cancelled) throw e;
+      }
+      done++;
+      setStatus(`Verified ${done} of ${jobs.length}…`);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+  if (cancelled) return;
+
+  for (const r of results) {
+    steps = steps.filter(s => !r.blockIds.has(String(s.id)));
+    steps.push(...r.out);
   }
   steps.sort((a, b) => {
     const ai = idMap.has(String(a.id)) ? Number(a.id) || 0 : 0;
@@ -3957,7 +4050,7 @@ async function enforceMulti() {
         const should = el === wanted;
         if (isOn(el) === should) continue;
         await setChecked(el, should);
-        await sleep(45);
+        await sleep(30);
         break;
       }
       continue;
@@ -3968,7 +4061,7 @@ async function enforceMulti() {
       const should = desired.has(el);
       if (isOn(el) === should) continue;
       await setChecked(el, should);
-      await sleep(45);
+      await sleep(30);
     }
   }
 }
@@ -4295,7 +4388,7 @@ async function autoSubmit() {
   const b = submitPick();
   if (!b) return false;
   await tap(b);
-  await sleep(850);
+  await sleep(450);
 
   for (let i = 0; i < 3; i++) {
     const confirm = [...document.querySelectorAll('button, [role=button]')]
@@ -4303,10 +4396,10 @@ async function autoSubmit() {
       .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
     if (!confirm) break;
     await tap(confirm);
-    await sleep(850);
+    await sleep(450);
   }
 
-  return waitFor(() => /response has been recorded/i.test(bodyText()), 4000, 150);
+  return waitFor(() => /response has been recorded/i.test(bodyText()), 2500, 90);
 }
 
 function clearMarks() {
@@ -4415,13 +4508,13 @@ async function perform(s, el, prevValue) {
       const want = norm(s.value);
       el.scrollIntoView({ block: 'center' });
       await tap(el);
-      await sleep(230);
+      await sleep(160);
       const opts = [...document.querySelectorAll('[role=option], .quantumWizMenuPaperselectOption, [data-value]')].filter(visible);
       const hit = opts.find(o => norm(o.innerText || o.textContent) === want)
         || opts.find(o => norm(o.innerText || o.textContent).includes(want));
       if (!hit) throw new Error(`option "${cut(s.value, 22)}" not found`);
       await tap(hit);
-      await sleep(160);
+      await sleep(100);
       return;
     }
     case 'check': {
@@ -4473,7 +4566,7 @@ async function executePlan(done = new Set()) {
     console.warn('[Page Pilot] Silent mode blocked form execution.');
     return { ok: 0, failed: 0, blanks: 0 };
   }
-  const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 90, after: 100 });
+  const pace = adapter.paceFor ? adapter.paceFor() : (adapter.pace || { before: 14, after: 16 });
   let ok = 0, failed = 0, blanks = 0;
 
   for (let i = 0; i < steps.length; i++) {
@@ -4504,11 +4597,11 @@ async function executePlan(done = new Set()) {
         softNote = '';
         try {
           el?.scrollIntoView({ block: 'center' });
-          await sleep(pace.before);
+          if (pace.before) await sleep(pace.before);
           if (cancelled) break;
 
           const res = await perform(s, el, prevValue);
-          await sleep(pace.after);
+          if (pace.after) await sleep(pace.after);
 
           let bad = false;
           if (res === false) {
@@ -4536,7 +4629,7 @@ async function executePlan(done = new Set()) {
           note(i, 'err', e.message);
           failed++;
         }
-        await sleep(40);
+        await yieldTick();
       }
     }
   }
@@ -4587,7 +4680,7 @@ async function approve() {
         const ctx = ctxFor(snap, 'Answer the new question. Pick the correct option.');
         let p = null;
         for (let attempt = 0; attempt < 3 && !p && !cancelled && id === runSeq; attempt++) {
-          try { p = await callModel(ctx, snap.images); } catch { await sleep(500); }
+          try { p = await callModel(ctx, snap.images); } catch { await sleep(350); }
         }
         if (!p) {
           halted = 'The model did not answer the next question.';
@@ -4611,7 +4704,7 @@ async function approve() {
         halted = e?.message || 'Something went wrong on the next question.';
         break;
       }
-      await sleep(220);
+      await sleep(120);
     }
     if (!cancelled && id === runSeq && performance.now() >= deadline) halted = 'Hit the 30 minute cap.';
   } catch (e) {
@@ -4729,17 +4822,17 @@ addEventListener('resize', () => {
 
 setInterval(() => {
   if (!busy || running) return;
-  if (Date.now() - busySince < 120000) return;
+  if (Date.now() - busySince < 90000) return;
   if (activeAborts.size) return;
   setBusy(false);
   if (panel && panel.style.display !== 'none') {
-    appendHTML(body, `<div class="box warn"><b>${icon('alert')} That stalled</b>Reset after two minutes. Try again.</div>`);
+    appendHTML(body, `<div class="box warn"><b>${icon('alert')} That stalled</b>Reset after ninety seconds. Try again.</div>`);
     buttons(!!steps.length);
   }
 }, 5000);
 
-setTimeout(() => checkForUpdate(false), 1000);
-setInterval(() => checkForUpdate(false), 15000);
+setTimeout(() => checkForUpdate(false), 2000);
+setInterval(() => checkForUpdate(false), 60000);
 
 build();
 panel.style.display = 'none';
