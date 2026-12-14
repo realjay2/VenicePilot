@@ -43,7 +43,7 @@ const MODELS = [
   ['gemini-2.5-flash', 'Older full model'],
   ['gemini-2.0-flash-lite', 'Last-resort lite model']
 ];
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
@@ -1109,17 +1109,19 @@ const labelFor = el => {
 
 function optionText(el) {
   if (!el) return '';
-  const aria = (el.getAttribute('aria-label') || '').trim();
-  if (aria) return aria;
+  const genericState = /^(correct|incorrect|selected|not selected|checked|not checked)$/i;
   const by = el.getAttribute('aria-labelledby');
   if (by) {
-    const ariaText = by.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
-    if (ariaText) return ariaText.replace(/\s+/g, ' ');
+    const ariaText = by.split(/\s+/).map(id => document.getElementById(id)?.textContent || '').join(' ').replace(/\s+/g, ' ').trim();
+    if (ariaText && !genericState.test(ariaText)) return ariaText;
   }
-  const own = (el.innerText || '').trim();
-  if (own) return own.replace(/\s+/g, ' ');
   const wrap = el.closest('label, li, [role=radio], [role=checkbox], [role=option], .freebirdFormviewerViewItemsRadioOptionContainer, .docssharedWizToggleLabeledContainer');
-  return (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
+  const wrapText = (wrap?.innerText || '').replace(/\s+/g, ' ').trim();
+  if (wrapText) return wrapText;
+  const own = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+  if (own && !genericState.test(own)) return own;
+  const aria = (el.getAttribute('aria-label') || '').trim();
+  return aria && !genericState.test(aria) ? aria : '';
 }
 
 const SEL = [
@@ -1250,7 +1252,7 @@ const blobToB64 = b => new Promise(res => {
 });
 
 async function fetchAsImage(src) {
-  if (!src || !/^https?:|^data:/.test(src)) return null;
+  if (!src || !/^(https?:|data:|blob:)/i.test(src)) return null;
   try {
     if (src.startsWith('data:')) {
       const m = /^data:([^;]+);base64,(.+)$/.exec(src);
@@ -1268,22 +1270,32 @@ async function fetchAsImage(src) {
 async function collectImages(scope, max = 3) {
   if (!cfg.includeImages || !scope) return [];
   const imgs = [...scope.querySelectorAll('img')]
-    .filter(i => !host?.contains(i) && !/\.svg(\?|$)/i.test(i.getAttribute('src') || ''))
+    .filter(i => !host?.contains(i) && !/\.svg(\?|$)/i.test(i.currentSrc || i.getAttribute('src') || ''))
     .slice(0, max);
   if (!imgs.length) return [];
 
-  const lazy = imgs.filter(i => !(i.currentSrc || i.src) || i.naturalWidth < 60);
-  if (lazy.length) {
-    for (const img of lazy) { try { img.scrollIntoView({ block: 'center' }); } catch {} }
-    await sleep(90);
+  for (const img of imgs) {
+    if (!(img.currentSrc || img.src) || img.naturalWidth < 60) {
+      try { img.loading = 'eager'; img.scrollIntoView({ block: 'center' }); } catch {}
+    }
   }
+  await Promise.all(imgs.map(img => img.complete && img.naturalWidth >= 48
+    ? Promise.resolve()
+    : new Promise(resolve => {
+        let settled = false;
+        const done = () => { if (!settled) { settled = true; resolve(); } };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+        setTimeout(done, 900);
+      })));
 
   const recs = await Promise.all(imgs.map(async img => {
     if (!visible(img) || img.naturalWidth < 48) return null;
-    const alt = (img.alt || '').trim();
-    const got = await fetchAsImage(img.currentSrc || img.src);
-    if (!got && !alt) return null;
-    return { alt, mime: got?.mime || null, data: got?.data || null };
+    const alt = (img.alt || img.getAttribute('aria-label') || '').trim();
+    const src = img.currentSrc || img.src || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '';
+    const got = await fetchAsImage(src);
+    if (!got) return null;
+    return { alt, mime: got.mime, data: got.data };
   }));
 
   return recs.filter(Boolean);
@@ -2296,41 +2308,48 @@ function questionTitle(block) {
 }
 
 function answerKey(block) {
-  if (block) {
-    const marked = [];
-    for (const el of block.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]')) {
-      let label = el.closest('label');
-      if (!label) label = el.closest('[role=radio], [role=checkbox]')?.closest('label');
-      const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-      let describedCorrect = false;
-      for (const id of ids) {
-        const described = block.ownerDocument?.getElementById(id);
-        if (described?.getAttribute('aria-label') === 'Correct') describedCorrect = true;
-      }
-      const isMarkedCorrect = !!label?.querySelector('[aria-label="Correct"]')
-        || !!label?.querySelector('[role="img"][aria-label="Correct"], .H6Scae[aria-label="Correct"]')
-        || describedCorrect
-        || el.getAttribute('aria-label') === 'Correct';
-      if (!isMarkedCorrect) continue;
-      const text = norm(optionText(el));
-      if (text && !marked.includes(text)) marked.push(text);
-    }
-    if (marked.length) return marked;
+  if (!block) return [];
+
+  const marked = [];
+  for (const el of block.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]')) {
+    const label = el.closest('label')
+      || el.closest('[role=radio], [role=checkbox]')
+      || el.parentElement;
+    const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    const describedCorrect = ids.some(id =>
+      block.ownerDocument?.getElementById(id)?.getAttribute('aria-label') === 'Correct'
+    );
+    const isMarkedCorrect = !!label?.querySelector('[aria-label="Correct"], [role="img"][aria-label="Correct"], .H6Scae[aria-label="Correct"]')
+      || describedCorrect
+      || el.getAttribute('aria-label') === 'Correct';
+    if (!isMarkedCorrect) continue;
+    const text = norm(optionText(el));
+    if (text && !marked.includes(text)) marked.push(text);
+  }
+  if (marked.length) return marked;
+
+  const lines = (block.innerText || '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const heading = /^(?:the\s+)?correct answers?\s*:?\s*$/i;
+  const inline = /^(?:the\s+)?correct answers?\s*:\s*(.+)$/i;
+  const index = lines.findIndex(x => heading.test(x) || inline.test(x));
+  if (index < 0) return [];
+
+  const firstInline = inline.exec(lines[index]);
+  const multi = /^.*correct answers\b/i.test(lines[index]);
+  const out = [];
+  if (firstInline?.[1]) {
+    out.push(...firstInline[1].split(/\s*(?:\n|;|\|)\s*/).map(norm).filter(Boolean));
+    return [...new Set(out)];
   }
 
-  const lines = (block?.innerText || '').split('\n').map(x => x.trim());
-  const i = lines.findIndex(x => /^(?:correct answers?|correct answer|the correct answer(?: is)?)\s*:?\s*$/i.test(x.replace(/[\s]+$/, '')));
-  if (i < 0) return [];
-  const multi = /answers/i.test(lines[i]);
-  const out = [];
-  for (let j = i + 1; j < lines.length && out.length < 12; j++) {
-    const v = lines[j];
-    if (!v) { if (out.length) break; } else {
-      out.push(v);
-      if (!multi) break;
-    }
+  for (let j = index + 1; j < lines.length && out.length < 12; j++) {
+    const value = lines[j];
+    if (/^(your answer|incorrect|correct|points?:|feedback:)/i.test(value)) break;
+    if (out.length && /^(submit|next|previous|required)$/i.test(value)) break;
+    out.push(norm(value.replace(/^[•·▪-]\s*/, '')));
+    if (!multi) break;
   }
-  return out;
+  return [...new Set(out.filter(Boolean))];
 }
 
 function choiceControls(block) {
@@ -2342,10 +2361,21 @@ function choiceControls(block) {
     const k = norm(optionText(el));
     if (!k) continue;
     const prev = map.get(k);
-    if (!prev) { map.set(k, el); continue; }
-    if (prev.tagName === 'INPUT' && el.tagName !== 'INPUT') map.set(k, el);
+    if (!prev) map.set(k, el);
+    else if (prev.tagName === 'INPUT' && el.tagName !== 'INPUT') map.set(k, el);
   }
   return map;
+}
+
+function matchChoiceText(answer, map) {
+  const wanted = norm(answer);
+  const wantedFlat = flat(wanted);
+  if (!wanted || !wantedFlat) return null;
+
+  for (const [text, el] of map) {
+    if (norm(text) === wanted || flat(text) === wantedFlat) return el;
+  }
+  return null;
 }
 
 const formsAdapter = {
@@ -3206,7 +3236,7 @@ Put "from key" in "why" when you used it.
 
 DIAGRAM / MATH QUESTIONS — work them out, do not guess:
 
-A question marked IMAGE has a diagram attached. Read the image before answering; match it to its Q number from the attachment labels.
+A question marked IMAGE has a diagram attached only if a matching IMAGE attachment is actually present. If its Q line says IMAGE_UNAVAILABLE, the diagram could not be read: do not guess; leave that question unselected/blank and explain "diagram unavailable". Match each attached image to its Q number from the attachment labels.
 
 Geometry: identify the pair from the diagram, then apply the theorem.
 corresponding / alternate interior / alternate exterior / vertical angles are EQUAL;
@@ -3218,7 +3248,7 @@ Slopes from two points: (y2−y1)/(x2−x1). Compare, do not eyeball.
 
 Put the relation you used in "why", e.g. "corresponding angles are equal".
 
-If a question needs a diagram but no image is attached, set blank:true with why "no image".
+If a question needs a diagram but no matching image is attached (including IMAGE_UNAVAILABLE), set blank:true with why "no image".
 
 Recheck the arithmetic once before you answer.
 
@@ -3553,6 +3583,17 @@ async function scanAll() {
     try { snap.images = await adapter.images(document); } catch { snap.images = []; }
   }
   lastImages = snap.images || [];
+  if (adapter.id === 'forms') {
+    const attached = new Set(lastImages.map(im => {
+      const m = /Q(\d+):/i.exec(String(im.alt || ''));
+      return m ? Number(m[1]) : null;
+    }).filter(Number.isFinite));
+    snap.controls = (snap.controls || []).map(line => {
+      const m = /^Q(\d+)\b/.exec(line);
+      if (!m || !/\bIMAGE\b/.test(line) || attached.has(Number(m[1]))) return line;
+      return line.replace(/\s+IMAGE\b/, ' IMAGE_UNAVAILABLE');
+    });
+  }
   sig = snap.sig || '';
   return snap;
 }
@@ -3934,11 +3975,8 @@ function normalizeFormsSteps() {
       const map = choiceControls(b);
       const wanted = new Set();
       for (const k of key) {
-        for (const [text, el] of map) {
-          if (norm(text) === k || flat(text) === flat(k)) {
-            for (const [id, candidate] of idMap) if (candidate === el) wanted.add(String(id));
-          }
-        }
+        const el = matchChoiceText(k, map);
+        if (el) for (const [id, candidate] of idMap) if (candidate === el) wanted.add(String(id));
       }
       steps = steps.filter(s => !radioIds.has(String(s.id)) || wanted.has(String(s.id)));
       for (const s of steps) if (radioIds.has(String(s.id))) s.value = 'true';
@@ -3992,7 +4030,7 @@ Rules:
 - Emit "check" steps only for statements that are true.
 - One "check" per correct option, never more.
 - Use only the bracketed ids listed under each question.
-- A question you cannot prove gets no steps.
+- A question you cannot prove gets no steps; do not preserve earlier guessed selections for it.
 - Never invent a name or personal value.
 
 Return only steps, in question order.`,
@@ -4020,8 +4058,7 @@ Return only steps, in question order.`,
   if (!byBlock.size) return;
 
   for (const t of targets) {
-    const found = byBlock.get(t.i);
-    if (!found) continue;
+    const found = byBlock.get(t.i) || [];
     steps = steps.filter(s => !t.idSet.has(String(s.id)));
     steps.push(...found);
   }
@@ -4050,26 +4087,14 @@ function reconcileFormsAnswerKey() {
 
     const desired = new Set();
     for (const k of key) {
-      const kFlat = flat(k);
-      let hit = null;
-      for (const [text, el] of map) {
-        const t = norm(text);
-        if (t === k || flat(t) === kFlat) { hit = el; break; }
-      }
-      if (!hit) for (const [text, el] of map) {
-        const t = norm(text);
-        const tFlat = flat(t);
-        if ((k.length >= 3 && t.includes(k)) || (t.length >= 3 && k.includes(t)) ||
-            (kFlat.length >= 3 && tFlat.includes(kFlat)) || (tFlat.length >= 3 && kFlat.includes(tFlat))) {
-          hit = el;
-          break;
-        }
-      }
+      const hit = matchChoiceText(k, map);
       if (hit) desired.add(hit);
     }
-    if (!desired.size) continue;
-
     const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
+    if (!desired.size) {
+      steps = steps.filter(s => !blockIds.has(String(s.id)) || s.action !== 'check');
+      continue;
+    }
     const outsideBlock = steps.filter(s => !blockIds.has(String(s.id)));
     const replacement = [];
     for (const el of desired) {
@@ -4114,22 +4139,7 @@ async function enforceMulti() {
     const key = answerKey(b).map(norm).filter(Boolean);
     if (key.length) {
       for (const k of key) {
-        let hit = null;
-        const kFlat = flat(k);
-        for (const [text, el] of map) {
-          const t = norm(text);
-          const tFlat = flat(t);
-          if (t === k || tFlat === kFlat) { hit = el; break; }
-        }
-        if (!hit) for (const [text, el] of map) {
-          const t = norm(text);
-          const tFlat = flat(t);
-          if ((k.length >= 3 && t.includes(k)) || (t.length >= 3 && k.includes(t)) ||
-              (kFlat.length >= 3 && tFlat.includes(kFlat)) || (tFlat.length >= 3 && kFlat.includes(tFlat))) {
-            hit = el;
-            break;
-          }
-        }
+        const hit = matchChoiceText(k, map);
         if (hit) desired.add(hit);
       }
     } else {
