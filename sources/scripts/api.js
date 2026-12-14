@@ -43,7 +43,7 @@ const MODELS = [
   ['gemini-2.5-flash', 'Older full model'],
   ['gemini-2.0-flash-lite', 'Last-resort lite model']
 ];
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
@@ -2822,7 +2822,10 @@ const loading = msg => `
     <div class="skel" style="width:74%"></div>
   </div>`;
 
-function setStatus(msg) {
+let statusLock = 0;
+
+function setStatus(msg, force) {
+  if (!force && Date.now() < statusLock) return;
   const el = body?.querySelector('#loadsub');
   if (el) setHTML(el, msg ? `${icon('clock')} ${esc(msg)}` : '');
 }
@@ -2872,7 +2875,7 @@ function sectionHTML(name) {
       <label class="f">Model<span class="num">editable</span></label>
       <input type="text" id="m" list="mlist" value="${esc(draft.model || DEFAULT_MODEL)}" placeholder="${DEFAULT_MODEL}">
       <datalist id="mlist">${MODELS.map(([id, d]) => `<option value="${id}">${esc(d)}</option>`).join('')}</datalist>
-      <div class="hint">Defaults to ${DEFAULT_MODEL}. Pick from the list or type any model id. If one returns 503 or 429 the next one down is tried automatically.</div>
+      <div class="hint">Defaults to ${DEFAULT_MODEL}. Pick from the list or type any model id. A 503 moves on after one retry; a 429 waits out the cooldown on the same model first.</div>
       ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
@@ -3259,11 +3262,14 @@ const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const REQ_TIMEOUT = 16000;
 const HEDGE_DELAY = 2000;
 const MAX_SLOTS = 5;
+const RATE_MIN = 2000;
+const RATE_MAX = 15000;
 
 let activeSlots = 0;
 let slotLimit = MAX_SLOTS;
 let slotTimer = 0;
 const slotQueue = [];
+let rateUntil = 0;
 
 function acquire() {
   if (activeSlots < slotLimit) { activeSlots++; return Promise.resolve(); }
@@ -3275,13 +3281,27 @@ function release() {
   if (next) next(); else activeSlots--;
 }
 
-function slowSlots() {
-  slotLimit = 2;
+function slowSlots(ms) {
+  slotLimit = 1;
   clearTimeout(slotTimer);
   slotTimer = setTimeout(() => {
     slotLimit = MAX_SLOTS;
     while (slotQueue.length && activeSlots < slotLimit) { activeSlots++; slotQueue.shift()(); }
-  }, 20000);
+  }, ms);
+}
+
+function rateLeft() {
+  const left = rateUntil - Date.now();
+  return left > 0 ? left : 0;
+}
+
+async function holdForRate() {
+  let left = rateLeft();
+  while (left > 0) {
+    if (cancelled) throw new Error('Cancelled.');
+    await sleep(Math.min(120, left));
+    left = rateLeft();
+  }
 }
 
 async function cancellableDelay(ms) {
@@ -3416,10 +3436,10 @@ async function callModel(userText, images = []) {
   parts.push({ text: userText });
 
   const chain = modelChain();
-  const budgetEnd = Date.now() + 45000;
+  const budgetEnd = Date.now() + 120000;
   let lastErr = null;
   let hedge = true;
-  let streak = 0;
+  let waited = 0;
 
   for (let mi = 0; mi < chain.length; mi++) {
     const model = chain[mi];
@@ -3428,6 +3448,12 @@ async function callModel(userText, images = []) {
       if (cancelled) throw new Error('Cancelled.');
       if (Date.now() > budgetEnd) {
         throw lastErr || new Error('The service stayed busy — try again shortly.');
+      }
+
+      if (rateLeft() > 0) {
+        setBusy(true);
+        setStatus(`Rate limited — holding for ${(rateLeft() / 1000).toFixed(1)}s before the next attempt`);
+        await holdForRate();
       }
 
       let err = null;
@@ -3449,32 +3475,40 @@ async function callModel(userText, images = []) {
 
       if (err.status === 429) {
         hedge = false;
-        slowSlots();
-        streak++;
-        const wait = Math.min(6000, Math.max(700, err.retryAfter || 600 * streak));
+        waited++;
+        const hinted = err.retryAfter || 0;
+        const wait = Math.min(RATE_MAX, Math.max(RATE_MIN, hinted || RATE_MIN * waited));
+        rateUntil = Math.max(rateUntil, Date.now() + wait);
+        statusLock = rateUntil + 250;
+        slowSlots(wait + 6000);
         setBusy(true);
-        setStatus(`Rate limited — waiting ${(wait / 1000).toFixed(1)}s${mi + 1 < chain.length ? ', then trying another model' : ''}`);
-        await cancellableDelay(wait);
-        if (streak >= 2) { streak = 0; break; }
+        setStatus(`Rate limited — waiting ${(wait / 1000).toFixed(1)}s on ${model}`, true);
+        await holdForRate();
+        if (waited >= 2 || hinted > 10000) {
+          waited = 0;
+          if (mi + 1 < chain.length) setStatus(`Still limited after waiting — moving to ${chain[mi + 1]}`, true);
+          break;
+        }
         continue;
       }
 
       if (err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504) {
-        if (attempt >= 1) break;
+        if (attempt >= 1) {
+          if (mi + 1 < chain.length) setStatus(`Service busy — switching to ${chain[mi + 1]}`, true);
+          break;
+        }
         const wait = 300 + Math.random() * 250;
         setBusy(true);
-        setStatus(`Service busy — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}`);
+        setStatus(`Service busy — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}`, true);
         await cancellableDelay(wait);
         continue;
       }
 
       const wait = Math.min(1200, 140 + 200 * attempt + Math.random() * 140);
       setBusy(true);
-      setStatus(`Network hiccup — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}`);
+      setStatus(`Network hiccup — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}`, true);
       await cancellableDelay(wait);
     }
-
-    if (mi + 1 < chain.length) setStatus(`Switching to ${chain[mi + 1]}…`);
   }
 
   throw lastErr || new Error('Model unavailable.');
@@ -3562,7 +3596,7 @@ function showError(e) {
   if (panel && panel.style.display !== 'none') {
     setHTML(body, `<div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
       <div class="hint" style="margin-top:10px">${busy503
-        ? 'Every model in the chain failed. Try a different model in settings, or wait a minute.'
+        ? 'Every model in the chain failed, even after waiting out the cooldowns. Try a different model in settings, or give it a minute.'
         : 'Check the API key and that it is allowed from a browser.'}</div>
       <div class="row" style="margin-top:10px">
         <button class="btn ghost" id="retry">${icon('refresh')} Try again</button>
@@ -3682,7 +3716,7 @@ function mergePlans(base, a, b) {
 
 async function tripleCheck(ctx, plan, images) {
   if (!cfg.review || !plan) return plan;
-  setStatus('Triple-check passes 2 and 3 of 3 — verifying in parallel');
+  setStatus('Triple-check passes 2 and 3 of 3 — verifying in parallel', true);
   const [a, b] = await Promise.all([
     callModel(REVIEW(ctx, plan), images).catch(e => { if (cancelled) throw e; return null; }),
     callModel(REVIEW(ctx, plan), images).catch(e => { if (cancelled) throw e; return null; })
@@ -4022,7 +4056,7 @@ async function verifyFormsBlocks(snap) {
   }
   if (!jobs.length) return;
 
-  setStatus(`Verifying ${jobs.length} question${jobs.length === 1 ? '' : 's'} in parallel…`);
+  setStatus(`Verifying ${jobs.length} question${jobs.length === 1 ? '' : 's'} in parallel…`, true);
 
   let cursor = 0, done = 0;
   const results = [];
@@ -4947,6 +4981,7 @@ setInterval(() => {
   if (!busy || running) return;
   if (Date.now() - busySince < 90000) return;
   if (activeAborts.size) return;
+  if (rateLeft() > 0) return;
   setBusy(false);
   if (panel && panel.style.display !== 'none') {
     appendHTML(body, `<div class="box warn"><b>${icon('alert')} That stalled</b>Reset after ninety seconds. Try again.</div>`);
@@ -4961,7 +4996,7 @@ build();
 panel.style.display = 'none';
 applyTheme();
 hydrate().then(() => {
-  if (!cfg.apiKey) return readKey().then(k => { if (k) cfg.apiKey = k; });
+  if (!cfg.apiKey) return readKey().then(k => { if (cfg.apiKey = k) {} });
 }).catch(() => {});
 console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a4f8;font-weight:700');
 })();
