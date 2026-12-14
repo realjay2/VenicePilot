@@ -32,48 +32,27 @@ function appendHTML(el, str) {
   el.append(...[...d.body.childNodes].map(n => document.importNode(n, true)));
 }
 
-const bridge = window.__vppGM;
-const storageSubs = new Set();
-const gstore = (bridge && typeof bridge.get === 'function' && typeof bridge.set === 'function')
-  ? {
-      shared: true,
-      get: (k, d) => { try { const v = bridge.get(k, d); return v == null ? d : v; } catch { return d; } },
-      set: (k, v) => { try { bridge.set(k, v); } catch (e) { console.warn('[Page Pilot] shared storage write failed', e); } },
-      subscribe: fn => typeof bridge.subscribe === 'function' ? bridge.subscribe(fn) : () => {}
-    }
-  : {
-      shared: false,
-      get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
-      set: (k, v) => {
-        try { localStorage.setItem(k, v); } catch {}
-        try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {}
-      },
-      subscribe: fn => { storageSubs.add(fn); return () => storageSubs.delete(fn); }
-    };
-if (!gstore.shared) {
-  addEventListener('storage', e => {
-    if (!e.key) return;
-    for (const fn of storageSubs) { try { fn(e.key, e.newValue, true); } catch {} }
-  });
-  try {
-    const bc = new BroadcastChannel('vpp-global-settings');
-    bc.onmessage = e => { const d = e.data || {}; for (const fn of storageSubs) { try { fn(d.key, d.value, true); } catch {} } };
-    window.__vppStorageChannel = bc;
-  } catch {}
-}
-
 const CFG_KEY = 'vpp.cfg.v3';
 const POS_KEY = 'vpp.pos.v1';
-const MODEL = 'gemini-3.8-flash';
-const APP_VERSION = '1.1.0';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const MODELS = [
+  ['gemini-3.5-flash-lite', 'Fastest lite model — default'],
+  ['gemini-3.5-flash', 'Balanced speed and reasoning'],
+  ['gemini-3.8-flash', 'Most capable, busiest'],
+  ['gemini-2.5-flash-lite', 'Older lite model'],
+  ['gemini-2.5-flash', 'Older full model'],
+  ['gemini-2.0-flash-lite', 'Last-resort lite model']
+];
+const APP_VERSION = '1.2.0';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
 const UPDATE_MIRROR_URL = 'https://cdn.jsdelivr.net/gh/realjay2/VenicePilot@main/sources/scripts/api.js';
-const SECRET_KEY = 'vpp.secret.salt.v1';
+const SECRET_KEY = 'vpp.secret.salt.v2';
+const KEY_PLAIN = 'vpp.key.plain.v1';
 
 const DEFAULTS = {
-  apiKey: '', model: MODEL,
+  apiKey: '', model: DEFAULT_MODEL,
   maxElements: 200, maxText: 9000,
   includeText: true, includeImages: true,
   review: true, autoRounds: true, typeSpeed: 0,
@@ -95,6 +74,78 @@ const base64ToBytes = value => {
   return out;
 };
 
+const gm = (() => {
+  const w = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+  try {
+    if (typeof w.GM_getValue === 'function' && typeof w.GM_setValue === 'function') {
+      return { get: (k, d) => w.GM_getValue(k, d), set: (k, v) => w.GM_setValue(k, v) };
+    }
+  } catch {}
+  try {
+    const g = w.GM || (typeof GM !== 'undefined' ? GM : null);
+    if (g && typeof g.getValue === 'function' && typeof g.setValue === 'function') {
+      return { get: (k, d) => g.getValue(k, d), set: (k, v) => g.setValue(k, v) };
+    }
+  } catch {}
+  const b = w.__vppGM;
+  if (b && typeof b.get === 'function' && typeof b.set === 'function') {
+    return { get: (k, d) => b.get(k, d), set: (k, v) => b.set(k, v) };
+  }
+  return null;
+})();
+
+const SHARED_KEYS = [CFG_KEY, POS_KEY, UPDATE_KEY, UPDATE_HASH_KEY, SECRET_KEY, KEY_PLAIN];
+const mem = new Map();
+const storageSubs = new Set();
+let hydrated = !gm;
+let hydratePromise = null;
+
+for (const k of SHARED_KEYS) {
+  try { const v = localStorage.getItem(k); if (v != null) mem.set(k, v); } catch {}
+}
+
+function hydrate() {
+  if (hydrated) return Promise.resolve();
+  if (hydratePromise) return hydratePromise;
+  hydratePromise = (async () => {
+    for (const k of SHARED_KEYS) {
+      try {
+        const v = await gm.get(k, null);
+        if (v != null) mem.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+      } catch {}
+    }
+    hydrated = true;
+  })();
+  return hydratePromise;
+}
+
+const gstore = {
+  shared: !!gm,
+  get: (k, d) => (mem.has(k) ? mem.get(k) : d),
+  set: (k, v) => {
+    mem.set(k, v);
+    try { localStorage.setItem(k, v); } catch {}
+    if (gm) { try { Promise.resolve(gm.set(k, v)).catch(() => {}); } catch {} }
+    try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {}
+  },
+  subscribe: fn => { storageSubs.add(fn); return () => storageSubs.delete(fn); }
+};
+
+addEventListener('storage', e => {
+  if (!e.key) return;
+  mem.set(e.key, e.newValue);
+  for (const fn of storageSubs) { try { fn(e.key, e.newValue, true); } catch {} }
+});
+try {
+  const bc = new BroadcastChannel('vpp-global-settings');
+  bc.onmessage = e => {
+    const d = e.data || {};
+    if (d.key) mem.set(d.key, d.value);
+    for (const fn of storageSubs) { try { fn(d.key, d.value, true); } catch {} }
+  };
+  window.__vppStorageChannel = bc;
+} catch {}
+
 async function secretKey() {
   let salt = gstore.get(SECRET_KEY, '');
   if (!salt) {
@@ -103,7 +154,7 @@ async function secretKey() {
   }
   const material = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(location.origin + ':page-pilot:v1'),
+    new TextEncoder().encode('page-pilot:v1'),
     'PBKDF2',
     false,
     ['deriveKey']
@@ -128,18 +179,14 @@ async function sealSecret(value) {
       key,
       new TextEncoder().encode(value)
     );
-    return {
-      v: 1,
-      iv: bytesToBase64(iv),
-      data: bytesToBase64(new Uint8Array(encrypted))
-    };
+    return { v: 2, iv: bytesToBase64(iv), data: bytesToBase64(new Uint8Array(encrypted)) };
   } catch {
     return '';
   }
 }
 
 async function openSecret(value) {
-  if (!value || typeof value !== 'object' || value.v !== 1) return typeof value === 'string' ? value : '';
+  if (!value || typeof value !== 'object' || !value.iv) return typeof value === 'string' ? value : '';
   if (!crypto?.subtle) return '';
   try {
     const key = await secretKey();
@@ -154,15 +201,26 @@ async function openSecret(value) {
   }
 }
 
-async function ensureApiKey() {
-  if (cfg.apiKey) return cfg.apiKey;
+async function readKey() {
+  const plain = String(gstore.get(KEY_PLAIN, '') || '').trim();
+  if (plain) return plain;
   try {
     const raw = gstore.get(CFG_KEY, null);
     const v = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
-    cfg.apiKey = await openSecret(v?.apiKey);
-  } catch {
-    cfg.apiKey = '';
-  }
+    const opened = await openSecret(v?.apiKey);
+    if (opened) {
+      gstore.set(KEY_PLAIN, opened);
+      return opened;
+    }
+  } catch {}
+  return '';
+}
+
+async function ensureApiKey() {
+  await hydrate();
+  if (cfg.apiKey) return cfg.apiKey;
+  cfg.apiKey = await readKey();
+  if (cfg.apiKey && draft) draft.apiKey = cfg.apiKey;
   return cfg.apiKey;
 }
 
@@ -171,53 +229,46 @@ const store = {
     try {
       const raw = gstore.get(CFG_KEY, null);
       const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
-      v.model = MODEL;
+      v.model = typeof v.model === 'string' && v.model.trim() ? v.model.trim() : DEFAULT_MODEL;
       v.panelWidth = Math.max(340, Math.min(600, Number(v.panelWidth) || 440));
       v.apiKey = '';
-      const storedKey = typeof raw === 'object'
-        ? raw?.apiKey
-        : (typeof raw === 'string' ? JSON.parse(raw)?.apiKey : null);
-      openSecret(storedKey).then(key => {
-        cfg.apiKey = (key || '').trim();
-        if (settingsOpen && draft) draft.apiKey = cfg.apiKey;
-        if (typeof storedKey === 'string' && storedKey) {
-          sealSecret(storedKey).then(encrypted => {
-            try {
-              const copy = { ...v, apiKey: encrypted, model: MODEL };
-              gstore.set(CFG_KEY, JSON.stringify(copy));
-            } catch {}
-          });
-        }
-      });
       return v;
     } catch { return { ...DEFAULTS }; }
   },
   async write(v) {
-    const copy = { ...v, model: MODEL };
-    copy.apiKey = await sealSecret((v.apiKey || '').trim());
-    try { gstore.set(CFG_KEY, JSON.stringify(copy)); } catch {}
+    const copy = { ...v, model: (v.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL };
+    const plain = (v.apiKey || '').trim();
+    try { gstore.set(KEY_PLAIN, plain); } catch {}
+    try { gstore.set(CFG_KEY, JSON.stringify({ ...copy, apiKey: '' })); } catch {}
+    const enc = await sealSecret(plain);
+    if (enc) {
+      try { gstore.set(CFG_KEY, JSON.stringify({ ...copy, apiKey: enc })); } catch {}
+    }
   }
 };
 let cfg = store.read();
 let settingsOpen = false;
+let lastGoodModel = '';
+
 gstore.subscribe?.((key, value) => {
   if (key === CFG_KEY) {
     try {
       const incoming = { ...DEFAULTS, ...(typeof value === 'string' ? JSON.parse(value) : value || {}) };
-      incoming.model = MODEL;
+      incoming.model = typeof incoming.model === 'string' && incoming.model.trim() ? incoming.model.trim() : DEFAULT_MODEL;
       incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
       incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
       incoming.transparency = Math.max(20, Math.min(100, Number(incoming.transparency) || 92));
       incoming.panelWidth = Math.max(340, Math.min(600, Number(incoming.panelWidth) || 440));
-      incoming.apiKey = '';
+      const keepKey = cfg.apiKey;
+      const keepModel = cfg.model;
+      incoming.apiKey = keepKey;
       cfg = incoming;
-      openSecret(typeof value === 'object' ? value.apiKey : JSON.parse(value || '{}').apiKey)
-        .then(key => { cfg.apiKey = (key || '').trim(); });
+      if (keepModel !== incoming.model) lastGoodModel = '';
       if (!settingsOpen) draft = { ...cfg };
       applyTheme();
       placePanel();
       if (settingsOpen && body) {
-        const fields = { k: 'apiKey', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency', pw: 'panelWidth' };
+        const fields = { k: 'apiKey', m: 'model', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency', pw: 'panelWidth' };
         for (const [id, keyName] of Object.entries(fields)) {
           const el = settingsBody?.querySelector('#' + id) || body?.querySelector('#' + id);
           if (!el || document.activeElement === el) continue;
@@ -225,6 +276,13 @@ gstore.subscribe?.((key, value) => {
         }
       }
     } catch (e) { console.warn('[Page Pilot] ignored invalid synced settings', e); }
+  } else if (key === KEY_PLAIN) {
+    cfg.apiKey = String(value || '').trim();
+    if (settingsOpen && draft && document.activeElement !== settingsBody?.querySelector('#k')) {
+      draft.apiKey = cfg.apiKey;
+      const k = settingsBody?.querySelector('#k');
+      if (k) k.value = cfg.apiKey;
+    }
   } else if (key === POS_KEY) {
     try {
       const next = typeof value === 'string' ? JSON.parse(value) : value;
@@ -245,6 +303,19 @@ let pos = (() => {
   } catch { return null; }
 })();
 let draggingPanel = false;
+
+async function syncConfig() {
+  await hydrate();
+  const keepKey = cfg.apiKey;
+  cfg = { ...store.read(), apiKey: keepKey };
+  const rawPos = gstore.get(POS_KEY, '');
+  if (rawPos) {
+    try {
+      const p = typeof rawPos === 'string' ? JSON.parse(rawPos) : rawPos;
+      if (Number.isFinite(p?.left) && Number.isFinite(p?.top)) pos = p;
+    } catch {}
+  }
+}
 
 const savePos = () => {
   if (!panel) return;
@@ -2717,6 +2788,7 @@ function toggle() {
 
 async function open() {
   build();
+  await syncConfig();
   adapter = pickAdapter();
   reveal();
   applyTheme();
@@ -2794,9 +2866,13 @@ function sectionHTML(name) {
       <label class="f">Gemini API key</label>
       <input type="password" id="k" placeholder="AIza…" value="${esc(draft.apiKey)}">
       <div class="hint">Free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</div>
-      <label class="f">Model<span class="num">locked</span></label>
-      <div class="lockrow">${icon('lock')} ${esc(MODEL)}</div>
-      <div class="hint">Uses Gemini 3.8 Flash first, with Gemini 3.5 Flash Lite as fallback.</div>
+      <div class="hint">${gm
+        ? 'Saved to userscript storage — it follows you to every site automatically.'
+        : 'No userscript storage detected. The key stays on this domain only; install the script through Tampermonkey or Violentmonkey for cross-site saving.'}</div>
+      <label class="f">Model<span class="num">editable</span></label>
+      <input type="text" id="m" list="mlist" value="${esc(draft.model || DEFAULT_MODEL)}" placeholder="${DEFAULT_MODEL}">
+      <datalist id="mlist">${MODELS.map(([id, d]) => `<option value="${id}">${esc(d)}</option>`).join('')}</datalist>
+      <div class="hint">Defaults to ${DEFAULT_MODEL}. Pick from the list or type any model id. If one returns 503 or 429 the next one down is tried automatically.</div>
       ${slider('s', 'Typing speed', draft.typeSpeed, 0, 120, 5, ' ms')}
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
@@ -2872,6 +2948,7 @@ function wireSection(name) {
 
   if (name === 'main') {
     text('k', 'apiKey');
+    text('m', 'model');
     bind('s', 'typeSpeed', 'range');
     bind('t', 'includeText', 'check');
     bind('i', 'includeImages', 'check');
@@ -2900,6 +2977,7 @@ function wireSection(name) {
       const keepKey = draft.apiKey;
       draft = { ...DEFAULTS, apiKey: keepKey };
       cfg = { ...draft };
+      lastGoodModel = '';
       store.write(cfg);
       applyTheme();
       setTab('main');
@@ -2960,13 +3038,17 @@ function settings() {
   settingsDrawer.classList.add('open');
 
   root.getElementById('settingsSave').onclick = () => {
-    cfg = { ...cfg, ...draft, model: MODEL };
+    const before = cfg.model;
+    cfg = { ...cfg, ...draft };
     settingsOpen = false;
+    cfg.model = (cfg.model || '').trim() || DEFAULT_MODEL;
+    if (cfg.model !== before) lastGoodModel = '';
     cfg.typeSpeed = Math.max(0, Math.min(120, Number(cfg.typeSpeed) || 0));
     cfg.quizDelay = Math.max(0, Math.min(900, Number(cfg.quizDelay) || 0));
     cfg.transparency = Math.max(20, Math.min(100, Number(cfg.transparency) || 92));
     cfg.panelWidth = Math.max(340, Math.min(600, Number(cfg.panelWidth) || 440));
     cfg.apiKey = (cfg.apiKey || '').trim();
+    gstore.set(KEY_PLAIN, cfg.apiKey);
     store.write(cfg);
     draft = { ...cfg };
     applyTheme();
@@ -3168,24 +3250,38 @@ If you do emit an insert step for a gap line, the sentence is matched and conver
 If a document image is attached, read it — it is part of the content.`;
 
 const FALLBACK_MODELS = [
-  'gemini-3.5-flash-lite'
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash-lite',
+  'gemini-2.5-flash'
 ];
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const REQ_TIMEOUT = 16000;
 const HEDGE_DELAY = 2000;
-const CONCURRENCY = 5;
+const MAX_SLOTS = 5;
 
 let activeSlots = 0;
+let slotLimit = MAX_SLOTS;
+let slotTimer = 0;
 const slotQueue = [];
 
 function acquire() {
-  if (activeSlots < CONCURRENCY) { activeSlots++; return Promise.resolve(); }
+  if (activeSlots < slotLimit) { activeSlots++; return Promise.resolve(); }
   return new Promise(res => slotQueue.push(res));
 }
 
 function release() {
   const next = slotQueue.shift();
   if (next) next(); else activeSlots--;
+}
+
+function slowSlots() {
+  slotLimit = 2;
+  clearTimeout(slotTimer);
+  slotTimer = setTimeout(() => {
+    slotLimit = MAX_SLOTS;
+    while (slotQueue.length && activeSlots < slotLimit) { activeSlots++; slotQueue.shift()(); }
+  }, 20000);
 }
 
 async function cancellableDelay(ms) {
@@ -3197,7 +3293,8 @@ async function cancellableDelay(ms) {
 }
 
 function modelChain() {
-  return [...new Set([MODEL, ...FALLBACK_MODELS].filter(Boolean))];
+  const picked = (cfg.model || '').trim() || DEFAULT_MODEL;
+  return [...new Set([lastGoodModel, picked, ...FALLBACK_MODELS].filter(Boolean))];
 }
 
 function apiError(message, status, headers) {
@@ -3272,7 +3369,9 @@ function once(model, parts, timeoutMs) {
   return pr;
 }
 
-async function requestOnce(model, parts, timeoutMs) {
+async function requestOnce(model, parts, timeoutMs, hedge) {
+  if (!hedge) return once(model, parts, timeoutMs);
+
   const ctls = [];
   const errs = [];
   let pending = 0, settled = false;
@@ -3303,8 +3402,8 @@ async function requestOnce(model, parts, timeoutMs) {
   };
 
   launch();
-  const hedge = setTimeout(launch, HEDGE_DELAY);
-  try { return await out; } finally { clearTimeout(hedge); }
+  const hedgeTimer = setTimeout(launch, HEDGE_DELAY);
+  try { return await out; } finally { clearTimeout(hedgeTimer); }
 }
 
 async function callModel(userText, images = []) {
@@ -3319,6 +3418,8 @@ async function callModel(userText, images = []) {
   const chain = modelChain();
   const budgetEnd = Date.now() + 45000;
   let lastErr = null;
+  let hedge = true;
+  let streak = 0;
 
   for (let mi = 0; mi < chain.length; mi++) {
     const model = chain[mi];
@@ -3332,7 +3433,9 @@ async function callModel(userText, images = []) {
       let err = null;
       await acquire();
       try {
-        return await requestOnce(model, parts, REQ_TIMEOUT);
+        const out = await requestOnce(model, parts, REQ_TIMEOUT, hedge);
+        lastGoodModel = model;
+        return out;
       } catch (e) {
         err = e;
       } finally {
@@ -3341,18 +3444,33 @@ async function callModel(userText, images = []) {
 
       lastErr = err;
       if (cancelled) throw err;
-      if (err.modelMissing) break;
-      if (err.fatal) throw err;
+      if (err.modelMissing || err.fatal) break;
       if (!err.retryable && err.status) throw err;
 
-      const wait = err.retryAfter > 900
-        ? Math.min(3000, err.retryAfter)
-        : Math.min(1200, 120 + 220 * attempt + Math.random() * 160);
-      const why = err.status === 429 ? 'Rate limited'
-        : err.status === 503 || err.status === 500 ? 'Service busy'
-        : 'Network hiccup';
+      if (err.status === 429) {
+        hedge = false;
+        slowSlots();
+        streak++;
+        const wait = Math.min(6000, Math.max(700, err.retryAfter || 600 * streak));
+        setBusy(true);
+        setStatus(`Rate limited — waiting ${(wait / 1000).toFixed(1)}s${mi + 1 < chain.length ? ', then trying another model' : ''}`);
+        await cancellableDelay(wait);
+        if (streak >= 2) { streak = 0; break; }
+        continue;
+      }
+
+      if (err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504) {
+        if (attempt >= 1) break;
+        const wait = 300 + Math.random() * 250;
+        setBusy(true);
+        setStatus(`Service busy — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}`);
+        await cancellableDelay(wait);
+        continue;
+      }
+
+      const wait = Math.min(1200, 140 + 200 * attempt + Math.random() * 140);
       setBusy(true);
-      setStatus(`${why} — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}${mi ? ` · fallback ${mi + 1}` : ''}`);
+      setStatus(`Network hiccup — retrying in ${(wait / 1000).toFixed(1)}s · attempt ${attempt + 1}`);
       await cancellableDelay(wait);
     }
 
@@ -3440,14 +3558,18 @@ async function nudge() {
 
 function showError(e) {
   const msg = e?.message || String(e);
-  const busy503 = /503|429|UNAVAILABLE|busy|timed out|Rate limited/i.test(msg);
+  const busy503 = /503|429|UNAVAILABLE|busy|timed out|Rate limited|Network hiccup/i.test(msg);
   if (panel && panel.style.display !== 'none') {
     setHTML(body, `<div class="box bad"><b>${icon('alert')} ${busy503 ? 'Service busy' : 'Request failed'}</b>${esc(msg)}</div>
       <div class="hint" style="margin-top:10px">${busy503
-        ? 'It already retried and switched models. Give it a moment, then try again.'
+        ? 'Every model in the chain failed. Try a different model in settings, or wait a minute.'
         : 'Check the API key and that it is allowed from a browser.'}</div>
-      <div class="row" style="margin-top:10px"><button class="btn ghost" id="retry">${icon('refresh')} Try again</button></div>`);
+      <div class="row" style="margin-top:10px">
+        <button class="btn ghost" id="retry">${icon('refresh')} Try again</button>
+        <button class="btn ghost" id="opengear">${icon('settings')} Model</button>
+      </div>`);
     body.querySelector('#retry')?.addEventListener('click', () => { steps = []; checks = []; ask(''); });
+    body.querySelector('#opengear')?.addEventListener('click', settings);
   }
   showAuto();
   hideAuto(5000);
@@ -4153,6 +4275,7 @@ function render() {
   let html = `<div class="meta">
     <span class="tag live">${icon(adapter.iconName)} ${esc(adapter.label)}</span>
     <span class="tag">${esc(location.hostname)}</span>
+    <span class="tag">${esc(cfg.model || DEFAULT_MODEL)}</span>
     ${adapter.id === 'docs' ? `<span class="tag ${unreadable ? 'warn' : ''}">${docLen} chars read</span>` : ''}
     ${gaps ? `<span class="tag">${icon('type')} ${gaps} gap${gaps === 1 ? '' : 's'}</span>` : ''}
     <span class="tag">${steps.length} step${steps.length === 1 ? '' : 's'}</span>
@@ -4837,5 +4960,8 @@ setInterval(() => checkForUpdate(false), 60000);
 build();
 panel.style.display = 'none';
 applyTheme();
+hydrate().then(() => {
+  if (!cfg.apiKey) return readKey().then(k => { if (k) cfg.apiKey = k; });
+}).catch(() => {});
 console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a4f8;font-weight:700');
 })();
