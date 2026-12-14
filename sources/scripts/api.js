@@ -43,7 +43,7 @@ const MODELS = [
   ['gemini-2.5-flash', 'Older full model'],
   ['gemini-2.0-flash-lite', 'Last-resort lite model']
 ];
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
@@ -2880,7 +2880,7 @@ function sectionHTML(name) {
       <div class="hint">0 types instantly. Above 20 it types character by character.</div>
       <label class="chk"><input type="checkbox" id="t" ${draft.includeText ? 'checked' : ''}> Send page text as context</label>
       <label class="chk"><input type="checkbox" id="i" ${draft.includeImages ? 'checked' : ''}> Send images (vision)</label>
-      <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Triple-check answers (3× verification passes)</label>`;
+      <label class="chk"><input type="checkbox" id="r" ${draft.review ? 'checked' : ''}> Second pass over every answer (one extra request)</label>`;
   }
 
   if (name === 'forms') {
@@ -3135,9 +3135,9 @@ Only use ids present in the snapshot. Never invent ids.
 Never invent personal data. If a text field asks for a name, student name, full name, first name or last name,
 return a "fill" step with an empty value or leave it blank. Never use a fake or random name.
 
-For every answer, use two independent re-check passes. Separate each question, verify the exact control id and
-option text, inspect the exact image attached to that question, re-solve the math/geometry, and reject any
-unverified or mismatched answer. Correct the plan only with evidence visible in the page, text or image.
+Get every answer right in one pass — there is only one correction pass after this, so be careful now.
+Separate each question, verify the exact control id and option text, inspect the exact image attached to that
+question, re-solve the math/geometry, and do not emit anything you have not verified.
 
 QUIZ: pick one option with "answer", or type into a "field" when the question wants text. Then "advance" ONLY if an advance control is listed — many quizzes auto-advance after the answer.
 
@@ -3662,67 +3662,35 @@ const REVIEW = (ctx, p) => `${ctx}
 Draft plan:
 ${JSON.stringify(p, null, 1)}
 
-Re-derive every answer before agreeing with it:
+This is the only correction pass. Re-derive everything yourself, then compare it to the draft.
 
-TRIPLE-CHECK RULE:
-Pass 1: identify every question and control independently.
-Pass 2: re-solve each answer from the question text and exact matching Q-tagged image.
-Pass 3: compare every id, option text and value against the snapshot; remove guesses and mismatches.
-Do not carry a wrong answer between passes.
-A field asking for a name must remain blank unless the user supplied that name in the prompt.
+For each question:
+- read the question and its exact control ids again
+- if the Q line has answers="…", the answer must be exactly that option text, nothing else
+- if the Q line has multi(N), every correct option must be present and every wrong one absent
+- if the Q line has IMAGE, look at that image again and redo the geometry yourself
+- a field asking for a name stays blank unless the user gave that name
 
-If the Q line has answers="…", the step must use exactly that option text. Fix any mismatch.
+Then check the plan as a whole:
+- every ____ gap has exactly one replace step, the value fits the sentence, and the label really sits next to that gap
+- no insert step repeats a sentence that already contains a gap
+- no value restates the question wording
+- every id and option= text matches the snapshot
+- every slope, sum and equation is right
+- no filler text answers
 
-On multi questions, every correct option present and every wrong one absent — count the ticks against the key.
-
-Every ____ gap has exactly one replace step, value fits the sentence, and the label really appears next to that gap.
-
-No insert step may repeat a sentence that already contains a gap.
-
-No value may repeat the question wording.
-
-For each IMAGE question, look at its image again and redo the geometry yourself. Correct any step that disagrees.
-
-Check each slope, sum and equation. Correct arithmetic.
-
-Every chosen id must carry the option= text the step claims.
-
-No filler text answers.
 Return the corrected full plan, keeping every valid step.`;
-
-function mergePlans(base, a, b) {
-  if (!a && !b) return base;
-  if (!a) return b;
-  if (!b) return a;
-  const keyOf = s => `${s.action}|${s.id || ''}|${s.target || ''}`;
-  const twin = new Map((b.steps || []).map(s => [keyOf(s), s]));
-  const seen = new Set();
-  const merged = [];
-  for (const s of a.steps || []) {
-    const k = keyOf(s);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    const t = twin.get(k);
-    merged.push(t && t.value !== undefined && s.value !== undefined && norm(t.value) !== norm(s.value) ? t : s);
-  }
-  for (const s of b.steps || []) {
-    const k = keyOf(s);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    merged.push(s);
-  }
-  return { ...a, steps: merged };
-}
 
 async function tripleCheck(ctx, plan, images) {
   if (!cfg.review || !plan) return plan;
-  setStatus('Triple-check passes 2 and 3 of 3 — verifying in parallel', true);
-  const [a, b] = await Promise.all([
-    callModel(REVIEW(ctx, plan), images).catch(e => { if (cancelled) throw e; return null; }),
-    callModel(REVIEW(ctx, plan), images).catch(e => { if (cancelled) throw e; return null; })
-  ]);
-  const merged = mergePlans(plan, a, b);
-  return merged?.steps ? merged : plan;
+  setStatus('Second pass over every answer…', true);
+  try {
+    const checked = await callModel(REVIEW(ctx, plan), images);
+    return checked?.steps ? checked : plan;
+  } catch (e) {
+    if (cancelled) throw e;
+    return plan;
+  }
 }
 
 async function ask(prompt) {
@@ -3740,7 +3708,7 @@ async function ask(prompt) {
 
     let p = await callModel(ctx, snap.images);
     if (cfg.review && !adapter.auto) {
-      setHTML(body, loading('Triple-checking every answer…'));
+      setHTML(body, loading('Checking every answer…'));
       try { p = await tripleCheck(ctx, p, snap.images); }
       catch (e) { if (cancelled) throw e; }
     }
@@ -3985,103 +3953,79 @@ function normalizeFormsSteps() {
   }
 }
 
-async function verifyOne(job, snap) {
-  const { i, b, choices } = job;
-  const controls = [...idMap.entries()]
-    .filter(([, el]) => b.contains(el))
-    .map(([id, el]) => `${describe(el, id)} option="${optionText(el)}"`)
-    .join('\n');
-  const images = snap?.images?.filter(im => String(im.alt || '').includes(`Q${i + 1}:`)) || [];
-
-  const p = await callModel(
-    `Verify exactly this one Google Forms question. Do not use any other question.
-
-QUESTION ${i + 1}: ${questionTitle(b)}
-
-CONTROLS:
-${controls}
-
-Rules:
-- Emit one "check" step for each and only the correct option.
-- For radio questions emit exactly one "check" step.
-- For checkbox/multi-select questions emit only true statements.
-- Use only an id from CONTROLS.
-- If the answer cannot be proved, emit no steps.
-- Never invent a name or personal value.`,
-    images
-  );
-
-  const verified = await callModel(
-    `SECOND AND FINAL verification of QUESTION ${i + 1}. Re-solve it independently.
-Use only the controls and image for this question.
-
-DRAFT:
-${JSON.stringify(p, null, 1)}
-
-CONTROLS:
-${controls}
-
-Return only the verified steps. No extra checks.`,
-    images
-  );
-
-  const blockIds = new Set([...idMap.entries()].filter(([, el]) => b.contains(el)).map(([id]) => id));
-  const isRadio = choices.some(el => el.type === 'radio' || el.getAttribute('role') === 'radio');
-  const out = [];
-  const seen = new Set();
-  for (const s of verified?.steps || []) {
-    if (!s || s.action !== 'check' || !blockIds.has(String(s.id))) continue;
-    const id = String(s.id);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push({ action: 'check', id, value: 'true', label: s.label || optionText(idMap.get(id)), why: s.why || 'verified for this question' });
-    if (isRadio) break;
-  }
-  return { blockIds, out };
-}
-
 async function verifyFormsBlocks(snap) {
   if (adapter?.id !== 'forms' || !steps.length) return;
 
-  const jobs = [];
-  const blocks = adapter.blocks().slice(0, 34);
+  const targets = [];
+  const blocks = adapter.blocks().slice(0, 40);
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
-    const choices = [...b.querySelectorAll('input[type=checkbox], [role=checkbox], input[type=radio], [role=radio]')]
-      .filter(visible);
-    if (!choices.length) continue;
-    if (!choices.some(el => el.type === 'checkbox' || el.getAttribute('role') === 'checkbox')) continue;
+    const boxes = [...b.querySelectorAll('input[type=checkbox], [role=checkbox]')].filter(visible);
+    if (boxes.length < 2) continue;
     if (answerKey(b).length) continue;
-    jobs.push({ i, b, choices });
+    const ids = [...idMap.entries()].filter(([, el]) => b.contains(el) && isChoiceEl(el));
+    if (!ids.length) continue;
+    targets.push({ i, b, ids, idSet: new Set(ids.map(([id]) => String(id))) });
   }
-  if (!jobs.length) return;
+  if (!targets.length) return;
 
-  setStatus(`Verifying ${jobs.length} question${jobs.length === 1 ? '' : 's'} in parallel…`, true);
+  const listing = targets.map(t =>
+    `Q${t.i + 1} question="${cut(questionTitle(t.b), 200)}" multi(${t.ids.length})\n` +
+    t.ids.map(([id, el]) => `  [${id}] option="${cut(optionText(el), 120)}"`).join('\n')
+  ).join('\n\n');
 
-  let cursor = 0, done = 0;
-  const results = [];
-  const worker = async () => {
-    while (cursor < jobs.length) {
-      if (cancelled) return;
-      const job = jobs[cursor++];
-      try {
-        const r = await verifyOne(job, snap);
-        if (r) results.push(r);
-      } catch (e) {
-        if (cancelled) throw e;
-      }
-      done++;
-      setStatus(`Verified ${done} of ${jobs.length}…`);
-    }
-  };
+  const images = (snap?.images || []).filter(im => {
+    const m = /Q(\d+):/.exec(String(im.alt || ''));
+    return m && targets.some(t => t.i + 1 === Number(m[1]));
+  });
 
-  await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
-  if (cancelled) return;
+  setStatus(`Checking ${targets.length} multi-select question${targets.length === 1 ? '' : 's'} in one request`, true);
 
-  for (const r of results) {
-    steps = steps.filter(s => !r.blockIds.has(String(s.id)));
-    steps.push(...r.out);
+  let p = null;
+  try {
+    p = await callModel(
+      `These are the multi-select questions that had no printed answer key. Solve each one.
+
+${listing}
+
+Rules:
+- Emit "check" steps only for statements that are true.
+- One "check" per correct option, never more.
+- Use only the bracketed ids listed under each question.
+- A question you cannot prove gets no steps.
+- Never invent a name or personal value.
+
+Return only steps, in question order.`,
+      images
+    );
+  } catch (e) {
+    if (cancelled) throw e;
+    return;
   }
+  if (cancelled || !p?.steps) return;
+
+  const byBlock = new Map();
+  for (const s of p.steps) {
+    if (!s || s.action !== 'check') continue;
+    const id = String(s.id);
+    const el = idMap.get(id);
+    if (!el) continue;
+    const t = targets.find(x => x.idSet.has(id));
+    if (!t) continue;
+    if (!byBlock.has(t.i)) byBlock.set(t.i, []);
+    const list = byBlock.get(t.i);
+    if (list.some(x => String(x.id) === id)) continue;
+    list.push({ action: 'check', id, value: 'true', label: s.label || optionText(el), why: s.why || 'verified for this question' });
+  }
+  if (!byBlock.size) return;
+
+  for (const t of targets) {
+    const found = byBlock.get(t.i);
+    if (!found) continue;
+    steps = steps.filter(s => !t.idSet.has(String(s.id)));
+    steps.push(...found);
+  }
+
   steps.sort((a, b) => {
     const ai = idMap.has(String(a.id)) ? Number(a.id) || 0 : 0;
     const bi = idMap.has(String(b.id)) ? Number(b.id) || 0 : 0;
@@ -4996,7 +4940,7 @@ build();
 panel.style.display = 'none';
 applyTheme();
 hydrate().then(() => {
-  if (!cfg.apiKey) return readKey().then(k => { if (cfg.apiKey = k) {} });
+  if (!cfg.apiKey) return readKey().then(k => { if (k) cfg.apiKey = k; });
 }).catch(() => {});
-console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a4f8;font-weight:700');
+console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a7f8;font-weight:700');
 })();
