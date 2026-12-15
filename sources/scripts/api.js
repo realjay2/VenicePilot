@@ -422,6 +422,9 @@ let host, root, panel, body, input, autoPill;
 let settingsDrawer, settingsBody;
 let running = false, cancelled = false, busy = false, busySince = 0;
 let runSeq = 0, lastAutoPress = 0;
+let shortcutPresses = 0, shortcutTimer = 0, shortcutSeq = 0;
+let shortcutAnswerOverride = false;
+const SHORTCUT_SEQUENCE_WINDOW = 850;
 let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
 let markRaf = 0, sig = '', lastImages = [], softNote = '', tinted = [], docLen = 0;
 let glassLens = null, glassBusy = false, glassWanted = false, glassEpoch = 0;
@@ -780,6 +783,11 @@ const CSS = `
 .vpp-root .auto .spin { width: 20px; height: 20px; border-width: 2.5px;
   border-color: rgba(255,255,255,.24); border-top-color: #fff;
   filter: drop-shadow(0 2px 7px rgba(0,0,0,.9)); }
+.vpp-root .auto.red .spin {
+  border-color: rgba(255,80,80,.22);
+  border-top-color: #ff3b30;
+  filter: drop-shadow(0 0 7px rgba(255,59,48,.65));
+}
 
 .vpp-root { --vpp-accent:#7c9cff; --vpp-accent-2:#b6a4f8; color-scheme:dark; }
 .vpp-root .wrap { border:1px solid rgba(169,190,255,.20); border-radius:20px;
@@ -3775,11 +3783,12 @@ async function ask(prompt) {
   }
 }
 
-async function autoRun() {
+async function autoRun(shortcutMode = 2, sequenceToken = shortcutSeq) {
   const now = Date.now();
   if (now - lastAutoPress < 380) return;
   lastAutoPress = now;
   await ensureApiKey();
+  if (sequenceToken !== shortcutSeq) return;
 
   build();
   if (panel && panel.style.display !== 'none') panel.style.display = 'none';
@@ -3798,9 +3807,12 @@ async function autoRun() {
     await sleep(24);
   }
 
+  if (sequenceToken !== shortcutSeq) return;
+
   const id = ++runSeq;
   adapter = pickAdapter();
   running = true; cancelled = false;
+  shortcutAnswerOverride = shortcutMode === 2 || shortcutMode === 3;
   clearMarks(); clearTint();
   steps = []; checks = []; plan = null;
 
@@ -3809,6 +3821,7 @@ async function autoRun() {
   let ok = 0, failed = 0, blanks = 0, round = 0, halted = '';
 
   try {
+    autoPill?.classList.toggle('red', shortcutMode === 2);
     showAuto();
     const snap = await scanAll();
     if (id !== runSeq) return;
@@ -3835,15 +3848,17 @@ async function autoRun() {
     if (id !== runSeq) return;
     checks = preflight();
 
-    const silentPreview = adapter.id === 'forms' && cfg.silentAnswers;
+    const silentPreview = shortcutMode === 1 ||
+      (shortcutMode === 0 && adapter.id === 'forms' && cfg.silentAnswers);
     const auto = !!adapter.auto && cfg.autoRounds;
     const done = new Set();
 
     if (silentPreview) {
       refreshIds();
       reconcileFormsAnswerKey();
-      tintAnswers();
-      halted = 'Silent mode is on: answers were prepared for review and nothing was entered into the form.';
+      if (adapter.id === 'docs') tintDocAnswers();
+      else tintAnswers();
+      halted = 'Preview mode: answers are highlighted for review. Nothing was entered or submitted.';
     } else if (auto) {
       while (!cancelled && id === runSeq && round < 200 && performance.now() < deadline) {
         round++;
@@ -3928,9 +3943,9 @@ Give a real answer for each using its question wording, option text and diagram.
 
     if (id !== runSeq) return;
 
-    if (adapter.id === 'forms' && !cfg.silentAnswers) { try { await enforceMulti(); } catch {} }
+    if (adapter.id === 'forms' && !silentPreview) { try { await enforceMulti(); } catch {} }
 
-    if (cfg.silentAnswers && hasRunOptions()) {
+    if (silentPreview && hasRunOptions()) {
       refreshIds();
       if (adapter.id === 'docs') tintDocAnswers();
       else {
@@ -3939,9 +3954,15 @@ Give a real answer for each using its question wording, option text and diagram.
       }
     }
 
+    let submitted = false;
+    if (shortcutMode === 3 && adapter.id === 'forms' && !silentPreview && !cancelled && id === runSeq) {
+      try { submitted = (await autoSubmit()) === true; } catch {}
+    }
+
     const cov = answered();
     const left = cov ? cov.left : 0;
     showAuto();
+    if (submitted) console.info('[Page Pilot] Google Form submission confirmed.');
     if (!left && !halted) hideAuto(1200);
     else hideAuto(4000);
   } catch (e) {
@@ -3951,6 +3972,8 @@ Give a real answer for each using its question wording, option text and diagram.
   } finally {
     if (id === runSeq) {
       running = false;
+      shortcutAnswerOverride = false;
+      autoPill?.classList.remove('red');
       if (panelWasVisible && panel && panel.style.display !== 'none') { render(); drawMarks(); }
     }
   }
@@ -4673,7 +4696,7 @@ async function perform(s, el, prevValue) {
 }
 
 async function executePlan(done = new Set()) {
-  if (adapter?.id === 'forms' && cfg.silentAnswers) {
+  if (adapter?.id === 'forms' && cfg.silentAnswers && !shortcutAnswerOverride) {
     console.warn('[Page Pilot] Silent mode blocked form execution.');
     return { ok: 0, failed: 0, blanks: 0 };
   }
@@ -4843,11 +4866,6 @@ async function approve() {
     }
   }
 
-  let submitted = false;
-  if (adapter.blocks && !adapter.keepSubmit && cfg.autoSubmit && !cfg.silentAnswers && !cancelled) {
-    try { submitted = (await autoSubmit()) === true; } catch {}
-  }
-
   const cov = answered();
   const blankNote = blanked ? ` · ${blanked} left blank` : '';
 
@@ -4881,11 +4899,70 @@ function deny() {
   welcome();
 }
 
+function cancelShortcutWork() {
+  clearTimeout(shortcutTimer);
+  shortcutPresses = 0;
+  shortcutSeq++;
+  cancelled = true;
+  abortAll();
+  hideAuto();
+  clearMarks();
+  clearTint();
+  if (!running) {
+    setBusy(false);
+    steps = [];
+    checks = [];
+    plan = null;
+  }
+  if (panel && panel.style.display !== 'none' && body) {
+    appendHTML(body, `<div class="box warn"><b>${icon('alert')} Cancelled</b>Shortcut cancelled the active AI run and pending actions.</div>`);
+    buttons(!!steps.length);
+  }
+  console.info('[Page Pilot] Shortcut sequence cancelled.');
+}
+
+function queueShortcutPress() {
+  shortcutPresses++;
+  clearTimeout(shortcutTimer);
+
+  // Five presses always cancel, including while a model request, scan, review,
+  // or page-action phase is already running. Do not wait for the debounce timer.
+  if (shortcutPresses >= 5) {
+    cancelShortcutWork();
+    return;
+  }
+
+  const count = shortcutPresses;
+  const token = ++shortcutSeq;
+
+  // Keep the 850 ms grouping window for the normal 1/2/3/4-press shortcuts.
+  shortcutTimer = setTimeout(() => {
+    if (token !== shortcutSeq) return;
+    shortcutPresses = 0;
+    shortcutTimer = 0;
+
+    if (count === 4) {
+      console.info('[Page Pilot] Four presses: no action. Five presses within 850 ms cancels.');
+      return;
+    }
+
+    // While AI is already running, 1-4 presses only build a cancel sequence;
+    // they must not accidentally replace/restart the active run when the
+    // 850 ms window expires. The fifth press above cancels it immediately.
+    if (running) {
+      console.info('[Page Pilot] AI is running. Press Ctrl+Alt+- five times within 850 ms to cancel.');
+      return;
+    }
+
+    autoRun(count, token);
+  }, SHORTCUT_SEQUENCE_WINDOW);
+}
+
 function onKey(e) {
   if (e.repeat) return;
   if (e.ctrlKey && e.altKey && (e.code === 'Minus' || e.key === '-' || e.key === '_')) {
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-    autoRun();
+    queueShortcutPress();
     return;
   }
   if (e.ctrlKey && e.altKey && (e.code === 'KeyP' || (e.key || '').toLowerCase() === 'p')) {
@@ -4952,5 +5029,5 @@ applyTheme();
 hydrate().then(() => {
   if (!cfg.apiKey) return readKey().then(k => { if (k) cfg.apiKey = k; });
 }).catch(() => {});
-console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- auto', 'color:#b6a7f8;font-weight:700');
+console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- preview · twice answer · thrice submit Google Forms · five times within 850 ms cancels, including during AI work', 'color:#b6a7f8;font-weight:700');
 })();
