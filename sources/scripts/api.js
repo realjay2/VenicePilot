@@ -424,6 +424,8 @@ let running = false, cancelled = false, busy = false, busySince = 0;
 let runSeq = 0, lastAutoPress = 0;
 let shortcutPresses = 0, shortcutTimer = 0, shortcutSeq = 0;
 let shortcutAnswerOverride = false;
+// Google Forms submission is locked unless the explicit third-shortcut path grants it.
+let allowFormSubmit = false;
 const SHORTCUT_SEQUENCE_WINDOW = 850;
 let idMap = new Map(), marks = [], steps = [], plan = null, checks = [];
 let markRaf = 0, sig = '', lastImages = [], softNote = '', tinted = [], docLen = 0;
@@ -1372,8 +1374,25 @@ function setNative(el, value) {
   el.dispatchEvent(new Event('blur', { bubbles: true }));
 }
 
+function isGoogleFormsSubmitControl(el) {
+  if (!el) return false;
+  const control = el.closest?.('button, [role="button"], input[type="submit"], input[type="button"]') || el;
+  const type = String(control.getAttribute?.('type') || '').toLowerCase();
+  const label = norm([
+    control.innerText, control.textContent, control.value,
+    control.getAttribute?.('aria-label'), control.getAttribute?.('data-tooltip')
+  ].filter(Boolean).join(' '));
+  return type === 'submit' || /\b(submit|submit anyway|turn in|hand in|send response)\b/i.test(label);
+}
+
 async function tap(el) {
   if (!el) return false;
+  // Hard stop: generated clicks/advance actions cannot submit a Google Form.
+  // Only autoSubmit() in shortcut mode 3 temporarily opens this gate.
+  if (adapter?.id === 'forms' && !allowFormSubmit && isGoogleFormsSubmitControl(el)) {
+    console.warn('[Page Pilot] Blocked an unapproved Google Forms submission click.');
+    return false;
+  }
   const first = el.getBoundingClientRect();
   if (first.width > 0 && (first.top < 0 || first.bottom > innerHeight || first.left < 0 || first.right > innerWidth)) {
     try { el.scrollIntoView({ block: 'center' }); } catch {}
@@ -2926,7 +2945,7 @@ function sectionHTML(name) {
       <label class="chk"><input type="checkbox" id="sa" ${draft.silentAnswers ? 'checked' : ''}> Silent answers — tint the correct ones grey, skip the chatter</label>
       <div class="hint">Only the corner spinner shows, and nothing is submitted.</div>
       <label class="chk"><input type="checkbox" id="as" ${draft.autoSubmit ? 'checked' : ''}> Auto-submit on Approve</label>
-      <div class="hint">Ctrl+Alt+- never submits. Only the Approve button can, and only when silent answers is off.</div>
+      <div class="hint">Ctrl+Alt+- blocks submission except the third-press shortcut. Only that explicit mode can submit.</div>
       <div class="hint" style="margin-top:4px">Multi-select questions are reconciled against the printed key after the run: only the listed options stay ticked, everything else is cleared.</div>`;
   }
 
@@ -3812,6 +3831,7 @@ async function autoRun(shortcutMode = 2, sequenceToken = shortcutSeq) {
   const id = ++runSeq;
   adapter = pickAdapter();
   running = true; cancelled = false;
+  allowFormSubmit = false;
   shortcutAnswerOverride = shortcutMode === 2 || shortcutMode === 3;
   clearMarks(); clearTint();
   steps = []; checks = []; plan = null;
@@ -3972,6 +3992,7 @@ Give a real answer for each using its question wording, option text and diagram.
   } finally {
     if (id === runSeq) {
       running = false;
+      allowFormSubmit = false;
       shortcutAnswerOverride = false;
       autoPill?.classList.remove('red');
       if (panelWasVisible && panel && panel.style.display !== 'none') { render(); drawMarks(); }
@@ -4516,24 +4537,31 @@ const submitPick = () => [...document.querySelectorAll('button, [role=button], i
   .find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
 
 async function autoSubmit() {
+  // This function is called only by Ctrl+Alt+- pressed exactly three times.
+  // Keep the permission scoped to this operation and always revoke it.
   const bodyText = () => document.body?.innerText || '';
   if (/your response has been recorded|response has been recorded/i.test(bodyText())) return 'already';
 
-  const b = submitPick();
-  if (!b) return false;
-  await tap(b);
-  await sleep(450);
-
-  for (let i = 0; i < 3; i++) {
-    const confirm = [...document.querySelectorAll('button, [role=button]')]
-      .filter(x => x !== b && visible(x) && !host?.contains(x))
-      .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
-    if (!confirm) break;
-    await tap(confirm);
+  allowFormSubmit = true;
+  try {
+    const b = submitPick();
+    if (!b) return false;
+    await tap(b);
     await sleep(450);
-  }
 
-  return waitFor(() => /response has been recorded/i.test(bodyText()), 2500, 90);
+    for (let i = 0; i < 3; i++) {
+      const confirm = [...document.querySelectorAll('button, [role=button]')]
+        .filter(x => x !== b && visible(x) && !host?.contains(x))
+        .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
+      if (!confirm) break;
+      await tap(confirm);
+      await sleep(450);
+    }
+
+    return waitFor(() => /response has been recorded/i.test(bodyText()), 2500, 90);
+  } finally {
+    allowFormSubmit = false;
+  }
 }
 
 function clearMarks() {
@@ -4904,6 +4932,7 @@ function cancelShortcutWork() {
   shortcutPresses = 0;
   shortcutSeq++;
   cancelled = true;
+  allowFormSubmit = false;
   abortAll();
   hideAuto();
   clearMarks();
@@ -4925,9 +4954,7 @@ function queueShortcutPress() {
   shortcutPresses++;
   clearTimeout(shortcutTimer);
 
-  // Five presses always cancel, including while a model request, scan, review,
-  // or page-action phase is already running. Do not wait for the debounce timer.
-  if (shortcutPresses >= 5) {
+  if (shortcutPresses > 4) {
     cancelShortcutWork();
     return;
   }
@@ -4935,22 +4962,13 @@ function queueShortcutPress() {
   const count = shortcutPresses;
   const token = ++shortcutSeq;
 
-  // Keep the 850 ms grouping window for the normal 1/2/3/4-press shortcuts.
   shortcutTimer = setTimeout(() => {
     if (token !== shortcutSeq) return;
     shortcutPresses = 0;
     shortcutTimer = 0;
 
     if (count === 4) {
-      console.info('[Page Pilot] Four presses: no action. Five presses within 850 ms cancels.');
-      return;
-    }
-
-    // While AI is already running, 1-4 presses only build a cancel sequence;
-    // they must not accidentally replace/restart the active run when the
-    // 850 ms window expires. The fifth press above cancels it immediately.
-    if (running) {
-      console.info('[Page Pilot] AI is running. Press Ctrl+Alt+- five times within 850 ms to cancel.');
+      console.info('[Page Pilot] Four presses: no action. A fifth press within the sequence cancels.');
       return;
     }
 
@@ -5029,5 +5047,5 @@ applyTheme();
 hydrate().then(() => {
   if (!cfg.apiKey) return readKey().then(k => { if (k) cfg.apiKey = k; });
 }).catch(() => {});
-console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- preview · twice answer · thrice submit Google Forms · five times within 850 ms cancels, including during AI work', 'color:#b6a7f8;font-weight:700');
+console.log('%c[Page Pilot] loaded — Ctrl+Alt+P panel · Ctrl+Alt+- preview · twice answer (never submit) · thrice submit Google Forms · five times cancel', 'color:#b6a7f8;font-weight:700');
 })();
