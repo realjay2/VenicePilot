@@ -790,6 +790,11 @@ const CSS = `
   border-top-color: #ff3b30;
   filter: drop-shadow(0 0 7px rgba(255,59,48,.65));
 }
+.vpp-root .auto.green .spin {
+  border-color: rgba(132,255,92,.24);
+  border-top-color: #7CFF35;
+  filter: drop-shadow(0 0 8px rgba(124,255,53,.78));
+}
 
 .vpp-root { --vpp-accent:#7c9cff; --vpp-accent-2:#b6a4f8; color-scheme:dark; }
 .vpp-root .wrap { border:1px solid rgba(169,190,255,.20); border-radius:20px;
@@ -3842,6 +3847,7 @@ async function autoRun(shortcutMode = 2, sequenceToken = shortcutSeq) {
 
   try {
     autoPill?.classList.toggle('red', shortcutMode === 2);
+    autoPill?.classList.toggle('green', shortcutMode === 3);
     showAuto();
     const snap = await scanAll();
     if (id !== runSeq) return;
@@ -3994,7 +4000,7 @@ Give a real answer for each using its question wording, option text and diagram.
       running = false;
       allowFormSubmit = false;
       shortcutAnswerOverride = false;
-      autoPill?.classList.remove('red');
+      autoPill?.classList.remove('red', 'green');
       if (panelWasVisible && panel && panel.style.display !== 'none') { render(); drawMarks(); }
     }
   }
