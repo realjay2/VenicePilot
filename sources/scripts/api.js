@@ -75,22 +75,60 @@ const base64ToBytes = value => {
 };
 
 const gm = (() => {
-  const w = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+  const page = (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
+
+  // Modern userscript managers expose GM as a privileged sandbox global.
+  // Prefer that over page.GM, which may be an unrelated website object.
   try {
-    if (typeof w.GM_getValue === 'function' && typeof w.GM_setValue === 'function') {
-      return { get: (k, d) => w.GM_getValue(k, d), set: (k, v) => w.GM_setValue(k, v) };
+    if (typeof GM !== 'undefined' && GM &&
+        typeof GM.getValue === 'function' && typeof GM.setValue === 'function') {
+      return {
+        get: (k, d) => GM.getValue(k, d),
+        set: (k, v) => GM.setValue(k, v)
+      };
+    }
+  } catch {}
+
+  // Legacy Tampermonkey/Violentmonkey API (also exposed in the sandbox).
+  try {
+    if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+      return {
+        get: (k, d) => GM_getValue(k, d),
+        set: (k, v) => GM_setValue(k, v)
+      };
+    }
+  } catch {}
+
+  // Some loaders expose the manager API on the page wrapper.
+  try {
+    if (typeof page.GM_getValue === 'function' && typeof page.GM_setValue === 'function') {
+      return {
+        get: (k, d) => page.GM_getValue(k, d),
+        set: (k, v) => page.GM_setValue(k, v)
+      };
     }
   } catch {}
   try {
-    const g = w.GM || (typeof GM !== 'undefined' ? GM : null);
-    if (g && typeof g.getValue === 'function' && typeof g.setValue === 'function') {
-      return { get: (k, d) => g.getValue(k, d), set: (k, v) => g.setValue(k, v) };
+    const pageGM = page.GM;
+    if (pageGM && typeof pageGM.getValue === 'function' && typeof pageGM.setValue === 'function') {
+      return {
+        get: (k, d) => pageGM.getValue(k, d),
+        set: (k, v) => pageGM.setValue(k, v)
+      };
     }
   } catch {}
-  const b = w.__vppGM;
-  if (b && typeof b.get === 'function' && typeof b.set === 'function') {
-    return { get: (k, d) => b.get(k, d), set: (k, v) => b.set(k, v) };
-  }
+
+  // Optional bridge for hosts that explicitly provide one.
+  try {
+    const bridge = page.__vppGM;
+    if (bridge && typeof bridge.get === 'function' && typeof bridge.set === 'function') {
+      return {
+        get: (k, d) => bridge.get(k, d),
+        set: (k, v) => bridge.set(k, v)
+      };
+    }
+  } catch {}
+
   return null;
 })();
 
@@ -111,7 +149,13 @@ function hydrate() {
     for (const k of SHARED_KEYS) {
       try {
         const v = await gm.get(k, null);
-        if (v != null) mem.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+        if (v != null) {
+          mem.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+        } else if (mem.has(k)) {
+          // Migrate settings/API keys previously stored on this origin into
+          // userscript-manager storage so they become available on every site.
+          try { await gm.set(k, mem.get(k)); } catch {}
+        }
       } catch {}
     }
     hydrated = true;
