@@ -1,0 +1,4 @@
+Made this shit for finals, but its low-key OP !!! 
+Use to your liking, requires Gemini API Key, or you can modify the code freely and use a different AI provider.
+
+This code is to not be sold, redistributed at any price. This is a free open source tool, that can be used via  TamperMonkey.
