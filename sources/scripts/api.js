@@ -43,7 +43,7 @@ const MODELS = [
   ['gemini-2.5-flash', 'Older full model'],
   ['gemini-2.0-flash-lite', 'Last-resort lite model']
 ];
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const PAYLOAD_URL = 'https://raw.githubusercontent.com/realjay2/VenicePilot/refs/heads/main/sources/scripts/api.js';
 const UPDATE_KEY = 'vpp.update.version.v1';
 const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
@@ -462,7 +462,7 @@ const icon = (n, s = 15) =>
 const TICK = `<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5 9.7 17.7 19.7 6.6"/></svg>`;
 const LOGO = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 14.6 9l6.4 2.6-6.4 2.6L12 20.6 9.4 14.2 3 11.6 9.4 9Z"/></svg>`;
 
-let host, root, panel, body, input, autoPill;
+let host, uiRoot, root, panel, body, input, autoPill;
 let settingsDrawer, settingsBody;
 let running = false, cancelled = false, busy = false, busySince = 0;
 let runSeq = 0, lastAutoPress = 0;
@@ -1381,7 +1381,7 @@ async function fetchAsImage(src) {
 async function collectImages(scope, max = 3) {
   if (!cfg.includeImages || !scope) return [];
   const imgs = [...scope.querySelectorAll('img')]
-    .filter(i => !host?.contains(i) && !/\.svg(\?|$)/i.test(i.currentSrc || i.getAttribute('src') || ''))
+    .filter(i => !isVppElement(i) && !/\.svg(\?|$)/i.test(i.currentSrc || i.getAttribute('src') || ''))
     .sort((a, b) => ((b.naturalWidth || 0) * (b.naturalHeight || 0)) - ((a.naturalWidth || 0) * (a.naturalHeight || 0)))
     .slice(0, max);
   if (!imgs.length) return [];
@@ -1779,7 +1779,7 @@ function toolbarBtn(label) {
     '#docs-toolbar [role=button], .docs-titlebar [role=button], [role=button][aria-label], [role=button][data-tooltip], button[aria-label]'
   )];
   for (const b of cands) {
-    if (!visible(b) || host?.contains(b)) continue;
+    if (!visible(b) || isVppElement(b)) continue;
     const keys = [b.getAttribute('aria-label'), b.getAttribute('data-tooltip'), b.getAttribute('title')]
       .filter(Boolean).map(norm);
     if (keys.some(k => k === want || k.startsWith(want))) return b;
@@ -1804,7 +1804,7 @@ function keyOn(el, key, code, keyCode, ctrl, shift) {
 function docClickAt(x, y) {
   let target = null;
   try { target = document.elementFromPoint(x, y); } catch {}
-  if (!target || host?.contains(target)) target = docTarget();
+  if (!target || isVppElement(target)) target = docTarget();
   if (!target) return null;
   uiEvent(target, 'pointerover', { x, y, pointer: true });
   uiEvent(target, 'pointermove', { x, y, pointer: true });
@@ -2287,7 +2287,7 @@ function collectWholePageIndex() {
   // when a site uses complex layouts or visually separated prompts.
   const semantic = [];
   for (const el of document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading],label,legend,figcaption,img[alt],[aria-label],[aria-describedby]')) {
-    if (host?.contains(el) || !visible(el)) continue;
+    if (isVppElement(el) || !visible(el)) continue;
     const tag = el.tagName.toLowerCase();
     const value = tag === 'img' ? el.getAttribute('alt') : (el.innerText || el.textContent || el.getAttribute('aria-label') || '');
     const text = cleanText(value);
@@ -2298,7 +2298,7 @@ function collectWholePageIndex() {
   // Include values and hints from visible fields, including fields that have no visible label.
   const fields = [];
   for (const el of document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true],[role=textbox]')) {
-    if (host?.contains(el) || !visible(el)) continue;
+    if (isVppElement(el) || !visible(el)) continue;
     const type = el.getAttribute('type') || el.getAttribute('role') || el.tagName.toLowerCase();
     const label = labelFor(el) || el.getAttribute('aria-label') || questionFor(el) || '';
     const value = el.tagName === 'SELECT' ? [...el.selectedOptions].map(o => o.text).join(', ') : (el.value || el.innerText || '');
@@ -2328,7 +2328,7 @@ const genericAdapter = {
   blocks() {
     const cands = queryAllDeep(
       'fieldset, [role=group], form li, .form-group, .question, .field, [class*="question" i], [class*="form-group" i]'
-    ).filter(el => !host?.contains(el) && visible(el) && el.querySelector(SEL));
+    ).filter(el => !isVppElement(el) && visible(el) && el.querySelector(SEL));
     const inner = cands.filter(el => !cands.some(o => o !== el && el.contains(o) && o.querySelector(SEL)));
     return inner;
   },
@@ -2336,7 +2336,7 @@ const genericAdapter = {
     idMap = new Map();
     const out = []; let n = 0;
     const add = el => {
-      if (!el || host?.contains(el) || !visible(el)) return null;
+      if (!el || isVppElement(el) || !visible(el)) return null;
       let id = el.getAttribute('data-vpp');
       if (!id) {
         if (n >= Math.max(5000, Number(cfg.maxElements) || 0)) return null;
@@ -2350,7 +2350,7 @@ const genericAdapter = {
     let qi = 0;
 
     for (const b of this.blocks()) {
-      const ctl = queryAllDeep(SEL, b).filter(el => !host?.contains(el) && visible(el));
+      const ctl = queryAllDeep(SEL, b).filter(el => !isVppElement(el) && visible(el));
       if (ctl.length && !ctl.every(el => seen.has(el))) {
         qi++;
         const q = questionFor(ctl[0])
@@ -2428,7 +2428,7 @@ const docsAdapter = {
     }
     let n = 1;
     for (const el of document.querySelectorAll('#docs-toolbar [role=button][aria-label], [role=combobox][aria-label]')) {
-      if (n >= 30 || host?.contains(el) || !visible(el)) continue;
+      if (n >= 30 || isVppElement(el) || !visible(el)) continue;
       n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
     }
     const text = cfg.includeText ? cut(docText().replace(/\n{3,}/g, '\n\n'), Math.max(cfg.maxText, 60000)) : '';
@@ -2449,12 +2449,12 @@ const slidesAdapter = {
   scan() {
     const out = []; let n = 0;
     for (const el of document.querySelectorAll('[contenteditable="true"], .sketchy-text-content')) {
-      if (host?.contains(el) || !visible(el) || n >= 20) continue;
+      if (isVppElement(el) || !visible(el) || n >= 20) continue;
       n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
       out.push(`${describe(el, n)} — active text box`);
     }
     for (const el of document.querySelectorAll('input, [role=button][aria-label]')) {
-      if (host?.contains(el) || !visible(el) || n >= 40) continue;
+      if (isVppElement(el) || !visible(el) || n >= 40) continue;
       n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
     }
     const box = document.querySelector('.punch-viewer-content, .sketchy-text-content');
@@ -2489,7 +2489,7 @@ const sheetsAdapter = {
     const out = []; let n = 0;
     if (bar) { n++; bar.setAttribute('data-vpp', 1); idMap.set('1', bar); out.push('[1] input label="Formula bar" — cell value entry'); }
     for (const el of document.querySelectorAll('[role=button][aria-label], [role=combobox]')) {
-      if (host?.contains(el) || !visible(el) || n >= 30) continue;
+      if (isVppElement(el) || !visible(el) || n >= 30) continue;
       n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el); out.push(describe(el, n));
     }
     return { controls: out, text: '', images: [], sig: '', optionCount: 0 };
@@ -2602,7 +2602,7 @@ const formsAdapter = {
       if (v > n) n = v;
     }
     const add = el => {
-      if (!el || host?.contains(el) || !visible(el)) return null;
+      if (!el || isVppElement(el) || !visible(el)) return null;
       let id = el.getAttribute('data-vpp');
       if (!id) {
         if (n >= Math.max(5000, Number(cfg.maxElements) || 0)) return null;
@@ -2628,7 +2628,7 @@ const formsAdapter = {
         `${key.length ? ` answers="${cut(key.join(' | '), 160)}"` : ''}`
       );
 
-      const raw = [...b.querySelectorAll(SEL)].filter(el => !seen.has(el) && !host?.contains(el) && visible(el));
+      const raw = [...b.querySelectorAll(SEL)].filter(el => !seen.has(el) && !isVppElement(el) && visible(el));
       const picked = [];
       const byOpt = new Map();
       for (const el of raw) {
@@ -2679,7 +2679,7 @@ const formsAdapter = {
     return parts.flat().slice(0, 24);
   },
   blocks() {
-    return [...document.querySelectorAll(Q_BLOCK)].filter(x => !host?.contains(x));
+    return [...document.querySelectorAll(Q_BLOCK)].filter(x => !isVppElement(x));
   },
   async typeInto(el, text, atEnd, replace) {
     if (el.isContentEditable) return insertEditable(el, text, atEnd, replace);
@@ -2719,23 +2719,23 @@ const quizAdapter = {
     idMap = new Map();
     const out = []; let n = 0;
     const add = el => {
-      if (!el || host?.contains(el) || !visible(el)) return null;
+      if (!el || isVppElement(el) || !visible(el)) return null;
       n++; el.setAttribute('data-vpp', n); idMap.set(String(n), el);
       return `[${n}]`;
     };
 
     const qEl = [...document.querySelectorAll(
       '[data-testid*="question" i], [class*="question" i], [class*="prompt" i], h1, h2, [role=heading]'
-    )].filter(el => visible(el) && !host?.contains(el))
+    )].filter(el => visible(el) && !isVppElement(el))
       .sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0] || null;
     const q = (qEl?.innerText || '').trim().slice(0, 500);
     if (qEl) { const tag = add(qEl); if (tag) out.push(`${tag} question-text text="${cut(q, 400)}"`); }
 
-    const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
+    const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !isVppElement(el));
     let options = [], advancers = [];
 
     for (const el of cands) {
-      const skip = el === qEl || (qEl && el.contains(qEl)) || host?.contains(el);
+      const skip = el === qEl || (qEl && el.contains(qEl)) || isVppElement(el);
       if (!skip) {
         const t = optionText(el).trim();
         if (ADVANCE_RE.test(t) || ADVANCE_RE.test((el.getAttribute('aria-label') || '').trim())) {
@@ -2767,7 +2767,7 @@ const quizAdapter = {
     }
 
     const fields = [...document.querySelectorAll('input[type=text], input:not([type]), textarea, [contenteditable=true]')]
-      .filter(el => visible(el) && !host?.contains(el) && !seen.has(el) && !options.includes(el))
+      .filter(el => visible(el) && !isVppElement(el) && !seen.has(el) && !options.includes(el))
       .slice(0, 2);
     for (const el of fields) {
       const tag = add(el);
@@ -2778,7 +2778,7 @@ const quizAdapter = {
       const tag = add(el);
       if (tag) out.push(`${tag} advance ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
     }
-    for (const el of [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [class*="target" i]')].filter(el => visible(el) && !host?.contains(el)).slice(0, 6)) {
+    for (const el of [...document.querySelectorAll('[class*="drop" i], [data-testid*="drop" i], [class*="target" i]')].filter(el => visible(el) && !isVppElement(el)).slice(0, 6)) {
       const tag = add(el);
       if (tag) out.push(`${tag} drop-zone ${describe(el, n).replace(/^\[\d+\]\s*/, '')}`);
     }
@@ -2810,19 +2810,19 @@ const quizAdapter = {
 
 function looksLikeQuiz() {
   const heads = [...document.querySelectorAll('h1, h2, [role=heading], [class*="question" i], [class*="prompt" i]')]
-    .filter(el => visible(el) && !host?.contains(el));
+    .filter(el => visible(el) && !isVppElement(el));
   if (!heads.length) return false;
   const q = heads.sort((a, b) => (b.innerText || '').length - (a.innerText || '').length)[0];
   if (!q || (q.innerText || '').trim().length < 8) return false;
 
-  const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !host?.contains(el));
+  const cands = [...document.querySelectorAll(OPTION_SEL)].filter(el => visible(el) && !isVppElement(el));
   const opts = cands.filter(el => {
     const t = optionText(el).trim();
     return t && t.length < 200 && !ADVANCE_RE.test(t);
   });
   if (opts.length < 2 || opts.length > 12) return false;
 
-  const textFields = [...document.querySelectorAll('input[type=text], textarea')].filter(el => visible(el) && !host?.contains(el)).length;
+  const textFields = [...document.querySelectorAll('input[type=text], textarea')].filter(el => visible(el) && !isVppElement(el)).length;
   return textFields <= 2;
 }
 
@@ -2896,13 +2896,17 @@ ${listing}`, lastImages);
   }
 }
 
+function isVppElement(el) {
+  return !!(host && el && (el === host || host.shadowRoot?.contains(el)));
+}
+
 function makeRoot() {
   root = {
-    get isConnected() { return !!host && host.isConnected; },
-    getElementById: id => host.querySelector('#' + id),
-    querySelector: s => host.querySelector(s),
-    querySelectorAll: s => host.querySelectorAll(s),
-    appendChild: n => host.appendChild(n)
+    get isConnected() { return !!host && host.isConnected && !!uiRoot; },
+    getElementById: id => uiRoot.querySelector('#' + id),
+    querySelector: s => uiRoot.querySelector(s),
+    querySelectorAll: s => uiRoot.querySelectorAll(s),
+    appendChild: n => uiRoot.appendChild(n)
   };
 }
 
@@ -2952,11 +2956,16 @@ async function sendVeniceCopilot(text){if(veniceRequestBusy)return;if(!veniceLic
 function build() {
   if (host && host.isConnected) return;
   host = document.createElement('div');
-  host.className = 'vpp-root';
+  host.id = 'venice-page-pilot-host';
+  host.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;pointer-events:none;direction:ltr;';
+  const shadow = host.attachShadow({ mode: 'open' });
+  uiRoot = document.createElement('div');
+  uiRoot.className = 'vpp-root';
+  shadow.appendChild(uiRoot);
   makeRoot();
   const style = document.createElement('style');
   style.textContent = CSS + `
-    :root{color-scheme:dark;--background:oklch(.18 .006 286);--surface:oklch(.215 .006 286);--raised:oklch(.26 .008 286);--foreground:oklch(.96 .004 286);--muted:oklch(.64 .012 286);--border:oklch(.32 .01 286);--primary:oklch(.79 .12 296);--primary-foreground:oklch(.22 .045 296);--primary-soft:oklch(.29 .038 296);--canvas:oklch(.955 .007 286);--canvas-ink:oklch(.5 .012 286);--shadow:oklch(.12 .01 286 / .16);--success:oklch(.78 .12 160);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:13px;font-synthesis:none}
+    .vpp-root{color-scheme:dark;--background:oklch(.18 .006 286);--surface:oklch(.215 .006 286);--raised:oklch(.26 .008 286);--foreground:oklch(.96 .004 286);--muted:oklch(.64 .012 286);--border:oklch(.32 .01 286);--primary:oklch(.79 .12 296);--primary-foreground:oklch(.22 .045 296);--primary-soft:oklch(.29 .038 296);--canvas:oklch(.955 .007 286);--canvas-ink:oklch(.5 .012 286);--shadow:oklch(.12 .01 286 / .16);--success:oklch(.78 .12 160);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:13px;font-synthesis:none}
     *{box-sizing:border-box}html{background:transparent}body{margin:0;background:transparent;color:var(--foreground)}button,input,textarea{font:inherit}button,a{-webkit-tap-highlight-color:transparent}button{cursor:pointer;color:inherit}button:disabled{cursor:not-allowed;opacity:.5}button,a,input,textarea{outline-offset:4px}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--primary)}a{color:inherit;text-decoration:none}h1,h2,h3,p{margin:0}svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}button{border:0;background:none}button,a{transition:background .16s,color .16s,border-color .16s} [hidden]{display:none!important}
     .stage{min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:72px 20px 36px}.stage-heading{width:400px;max-width:100%;display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;color:var(--canvas-ink);font-size:11px;letter-spacing:.02em}.stage-heading span:first-child{display:flex;gap:7px;align-items:center}.stage-heading svg{width:14px;height:14px}.stage-heading span:last-child{font-family:ui-monospace,monospace;font-size:10px}.popup{width:400px;max-width:100%;background:var(--background);border:1px solid var(--border);border-radius:18px;overflow:hidden;box-shadow:0 24px 70px -22px var(--shadow),0 3px 8px var(--shadow)}
     .header{display:flex;align-items:center;justify-content:space-between;padding:23px 24px 20px}.brand{display:flex;align-items:center;gap:10px;font-size:23px;font-weight:550;letter-spacing:-1px}.period{color:var(--primary)}.mark{display:flex;gap:3px;align-items:flex-end;width:22px;height:25px}.mark i{width:5px;height:23px;background:var(--foreground);border-radius:1px;transform:skewY(-18deg)}.mark i:nth-child(2){height:17px}.mark i:nth-child(3){height:11px}.icon-button{width:30px;height:30px;display:grid;place-items:center;border-radius:7px;color:var(--muted)}.icon-button:hover{background:var(--raised);color:var(--foreground)}.header-actions{display:flex;align-items:center;gap:8px}.preview-badge{border:1px solid var(--border);border-radius:5px;font-size:10px;padding:4px 7px;color:var(--muted)}
@@ -2964,7 +2973,7 @@ function build() {
     @media(max-width:440px){.stage{padding:0;min-height:0}.stage-heading,.stage-note{display:none}.popup{width:400px;max-width:100vw;border:0;border-radius:0;box-shadow:none}.content{min-height:458px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important}}
 
     /* Crisp native typography, soft surfaces, and vector-only accents. */
-    :root{--glow:oklch(.72 .2 296 / .32);--glow-soft:oklch(.72 .2 296 / .12)}
+    .vpp-root{--glow:oklch(.72 .2 296 / .32);--glow-soft:oklch(.72 .2 296 / .12)}
     body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;text-rendering:optimizeLegibility}
     .tab{font-size:12px;gap:5px}.tab svg{width:13px;height:13px}.site-top h1{font-size:14px}.site-top p,.stat-label,.script-note,.footer{font-size:11px}.script-title,.copilot p{font-size:12px}.small-chip{font-size:10px}.section-heading h2,.copilot-title{font-size:13px}.preview-badge{font-size:11px}.all-sites{display:block;font-size:10px;color:var(--primary);margin-top:4px}.site-bottom{font-size:12px}.content{max-height:650px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--border) transparent}.content>section:not([hidden]){animation:panel-in .3s ease both}.popup{animation:popup-in .45s cubic-bezier(.2,.75,.2,1) both}.tab,.switch,.icon-button{transition:background .2s,color .2s,box-shadow .2s,transform .2s}.tab:active,.icon-button:active{transform:scale(.96)}.switch[aria-checked=true]{box-shadow:0 0 12px var(--glow-soft)}.copilot{box-shadow:inset 0 1px 0 var(--glow-soft)}
     @property --orbit-angle{syntax:"<angle>";initial-value:0deg;inherits:false}
@@ -2978,7 +2987,7 @@ function build() {
     .motion-off *,.motion-off *:before,.motion-off *:after{animation:none!important;transition:none!important}
     @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 
-    :root{--surface-opacity:96%;--popup-width:400px;--drag-x:0px;--drag-y:0px;--glass-base:oklch(.2 .035 290);--glass-purple:oklch(.53 .16 298);--glass-blue:oklch(.37 .09 260);--glass-pink:oklch(.4 .09 330)}
+    .vpp-root{--surface-opacity:96%;--popup-width:400px;--drag-x:0px;--drag-y:0px;--glass-base:oklch(.2 .035 290);--glass-purple:oklch(.53 .16 298);--glass-blue:oklch(.37 .09 260);--glass-pink:oklch(.4 .09 330)}
     body{overflow-x:hidden}.stage-heading{width:var(--popup-width)}.popup{width:var(--popup-width);max-width:calc(100vw - 24px);background:color-mix(in oklch,var(--background) var(--surface-opacity),transparent);position:relative;translate:var(--drag-x) var(--drag-y);z-index:2;transition:width .25s ease,background .3s,border-color .3s;display:flex;flex-direction:column;max-height:calc(100dvh - 36px)}.content{flex:1;min-height:0;max-height:650px;overscroll-behavior:contain;scroll-behavior:smooth}.header,.tabs,.footer,.offline-banner{flex-shrink:0}.header{cursor:grab;touch-action:none;user-select:none}.header a,.header button{cursor:pointer;touch-action:auto}.dragging .header{cursor:grabbing}.dragging .popup{transition:none}.drag-grip{color:var(--muted);font-size:21px;line-height:1;letter-spacing:3px}
     .tabs{position:relative;isolation:isolate}.tab{position:relative;z-index:1}.tab[aria-selected=true]{background:transparent;box-shadow:none}.tab-indicator{position:absolute;left:4px;top:4px;bottom:4px;width:calc((100% - 20px)/4);border-radius:6px;background:var(--raised);box-shadow:0 1px 4px var(--shadow),inset 0 1px 0 var(--glow-soft);border:1px solid color-mix(in oklch,var(--primary) 15%,var(--border));transform:translateX(calc(var(--tab-index,0) * (100% + 4px)));transition:transform .38s cubic-bezier(.22,1,.36,1)}.content>section:not([hidden]){animation:page-slide .32s cubic-bezier(.22,1,.36,1) both}@keyframes page-slide{from{opacity:0;transform:translateX(var(--page-direction,10px))}to{opacity:1;transform:translateX(0)}}
     .ui-settings{border-top:1px solid var(--border);padding:18px 0;margin-top:15px}.ui-section-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:13px}.ui-section-heading h3{font-size:12px;font-weight:500}.ui-section-heading>span{color:var(--muted);font-size:10px}.style-options{display:grid;grid-template-columns:1fr 1fr;gap:10px}.style-option{padding:10px;text-align:left;border:1px solid var(--border);background:var(--surface);border-radius:9px}.style-option[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 13px var(--glow-soft)}.style-option strong{font-size:11px;font-weight:500;display:block;margin-top:8px}.style-option small{font-size:9px;color:var(--muted);display:block;margin-top:4px}.style-swatch{height:45px;border-radius:6px;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:10px;background:var(--background);border:1px solid var(--border)}.style-swatch i{display:block;height:3px;width:65%;background:var(--muted);border-radius:3px}.style-swatch i:first-child{width:40%;background:var(--primary)}.style-swatch i:last-child{width:50%}.glass-swatch{background:transparent;backdrop-filter:blur(4px);box-shadow:inset 0 1px 0 rgb(255 255 255 / .2)}.glass-swatch i{background:color-mix(in oklch,var(--foreground) 60%,transparent)}.range-setting{margin-top:19px}.range-setting>div{display:flex;justify-content:space-between;gap:8px;margin-bottom:11px;font-size:11px}.range-setting output{color:var(--primary);font-variant-numeric:tabular-nums}.range-setting input{width:100%;accent-color:var(--primary);cursor:pointer;height:4px;display:block}.range-setting p{font-size:10px;color:var(--muted);margin-top:10px;line-height:16px}.ui-controls{display:flex;justify-content:space-between;margin-top:19px}.glass-status{font-size:10px;line-height:16px;margin-top:12px;color:var(--muted)}
@@ -2992,7 +3001,7 @@ function build() {
     .popup.license-required .tabs,.popup.license-required .content{display:none}.popup.license-required .footer{margin-top:0}.glass-mode .license-section{background:var(--surface)}
   
 .stage{position:fixed;z-index:2147483647;width:400px;right:16px;top:16px;min-height:0;padding:0;display:block}.stage-heading,.stage-note{display:none}.popup{width:min(var(--vpp-width,400px),calc(100vw - 16px));max-width:none;max-height:calc(100vh - 16px);overflow:auto;margin:0}.content{min-height:0}.header{cursor:grab;user-select:none}.header:active{cursor:grabbing}.vpp-legacy-body{display:none!important}.legacy-tools{padding:0 24px 18px}.legacy-tools .load{margin-top:10px}.license-section{padding:16px 24px;border-bottom:1px solid var(--border)}.license-section label{display:block;font-size:10px;color:var(--muted);margin:12px 0 6px}.license-row{display:flex;gap:7px}.license-row input{min-width:0;flex:1;background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:10px;color:var(--foreground)}.license-row .primary-button{width:auto;padding:10px 14px}.license-error{color:#ff8585;font-size:10px;margin-top:8px}.license-help{font-size:10px;color:var(--muted);margin-top:8px;line-height:16px}.license-actions{display:flex;gap:12px;margin-top:10px}.license-actions button,.subtle{font-size:10px;color:var(--muted)}.api-state{font-size:10px;color:var(--muted)}.api-state.ok{color:var(--success)}.api-state.bad{color:#ff8585}.chat-messages{max-height:210px;overflow:auto}.chat-bubble{padding:9px 11px;border-radius:9px;background:var(--surface);margin:7px 0;font-size:11px;line-height:17px;white-space:pre-wrap;overflow-wrap:anywhere}.chat-bubble.user{background:var(--primary-soft)}.ai-composer textarea{min-height:64px}.legacy-tools{border-top:1px solid var(--border);margin-top:14px;padding-top:12px}.footer{position:sticky;bottom:0}.tabs{position:sticky;top:0;z-index:2}.stats strong{font-variant-numeric:tabular-nums}.stage{pointer-events:auto!important}.stage *{pointer-events:auto}`;
-  host.appendChild(style);
+  shadow.insertBefore(style, uiRoot);
   panel = document.createElement('div');
   panel.className = 'stage';
   panel.style.display = 'none';
@@ -3050,12 +3059,12 @@ function build() {
   legacy.innerHTML = `<div class="section-heading"><h2>Page actions</h2><span class="subtle">Existing scanner</span></div><div id="body" class="vpp-legacy-body"></div><div class="row"><button class="secondary-button" id="legacy-scan" type="button">Run existing page scanner</button></div><div id="legacy-actions" hidden class="row"><button class="secondary-button" id="approve" type="button">Approve &amp; run</button><button class="secondary-button" id="deny" type="button">Deny</button></div>`;
   panel.querySelector('.content').appendChild(legacy);
   panel.querySelector('.popup').classList.add('vpp-glass');
-  host.appendChild(panel);
+  uiRoot.appendChild(panel);
   body = root.getElementById('body');
   input = root.getElementById('ai-message');
   settingsDrawer = null; settingsBody = null;
   autoPill = document.createElement('div'); autoPill.className = 'auto'; autoPill.style.display = 'none';
-  setHTML(autoPill, '<div class="spin"></div>'); host.appendChild(autoPill);
+  setHTML(autoPill, '<div class="spin"></div>'); uiRoot.appendChild(autoPill);
   root.getElementById('tab-overview').onclick = () => selectVppTab('overview');
   root.getElementById('tab-ai').onclick = () => selectVppTab('ai');
   root.getElementById('tab-activity').onclick = () => { selectVppTab('activity'); refreshVppStats(); };
@@ -3158,7 +3167,7 @@ function toggle() {
   try {
     if (!host || !host.isConnected) {
       dropGlass();
-      host = null; root = null; panel = null;
+      host = null; uiRoot = null; root = null; panel = null;
       build();
     }
     panel.style.display === 'none' ? open() : close();
@@ -3928,7 +3937,7 @@ function collectWholePageText() {
   const description = document.querySelector('meta[name="description" i]')?.content;
   if (description) push('PAGE DESCRIPTION', description);
   const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')]
-    .filter(el => visible(el) && !host?.contains(el))
+    .filter(el => visible(el) && !isVppElement(el))
     .map(el => `${el.tagName.toLowerCase()}: ${(el.innerText || el.textContent || '').trim()}`)
     .filter(x => x.length > 5);
   if (headings.length) push('PAGE HEADINGS / SECTION STRUCTURE', headings.join('\n'));
@@ -4029,7 +4038,7 @@ async function waitForNextQuestion(prevSig, ms) {
 
 async function nudge() {
   const t = [...document.querySelectorAll('button, [role=button], [tabindex]')]
-    .filter(b => visible(b) && !host?.contains(b))
+    .filter(b => visible(b) && !isVppElement(b))
     .find(b => ADVANCE_RE.test((b.innerText || '').trim()) || ADVANCE_RE.test((b.getAttribute('aria-label') || '').trim()));
   if (!t) return false;
   await tap(t);
@@ -4914,7 +4923,7 @@ function tintDocAnswers() {
 }
 
 const submitPick = () => [...document.querySelectorAll('button, [role=button], input[type=submit]')]
-  .filter(b => visible(b) && !host?.contains(b))
+  .filter(b => visible(b) && !isVppElement(b))
   .find(b => SUBMIT_RE.test((b.innerText || b.value || '').trim()));
 
 async function autoSubmit() {
@@ -4932,7 +4941,7 @@ async function autoSubmit() {
 
     for (let i = 0; i < 3; i++) {
       const confirm = [...document.querySelectorAll('button, [role=button]')]
-        .filter(x => x !== b && visible(x) && !host?.contains(x))
+        .filter(x => x !== b && visible(x) && !isVppElement(x))
         .find(x => CONFIRM_RE.test((x.innerText || '').trim()));
       if (!confirm) break;
       await tap(confirm);
@@ -5080,7 +5089,7 @@ async function perform(s, el, prevValue) {
       return;
     case 'advance': {
       const t = el || [...document.querySelectorAll('button, [role=button]')]
-        .filter(b => visible(b) && !host?.contains(b))
+        .filter(b => visible(b) && !isVppElement(b))
         .find(b => ADVANCE_RE.test((b.innerText || '').trim()));
       if (!t) return true;
       await tap(t);
