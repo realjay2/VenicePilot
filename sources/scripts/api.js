@@ -50,6 +50,7 @@ const UPDATE_HASH_KEY = 'vpp.update.hash.v1';
 const UPDATE_MIRROR_URL = 'https://cdn.jsdelivr.net/gh/realjay2/VenicePilot@main/sources/scripts/api.js';
 const SECRET_KEY = 'vpp.secret.salt.v2';
 const KEY_PLAIN = 'vpp.key.plain.v1';
+const VENICE_LICENSE_KEY = 'vpp.venice.license.v1';
 
 const DEFAULTS = {
   apiKey: '', model: DEFAULT_MODEL,
@@ -58,7 +59,7 @@ const DEFAULTS = {
   review: true, autoRounds: true, typeSpeed: 0,
   silentAnswers: false, autoSubmit: false,
   theme: 'glass', motion: true, quizDelay: 100,
-  transparency: 92, panelWidth: 440
+  transparency: 92, panelWidth: 440, panelHeight: 620
 };
 
 const bytesToBase64 = bytes => {
@@ -132,7 +133,7 @@ const gm = (() => {
   return null;
 })();
 
-const SHARED_KEYS = [CFG_KEY, POS_KEY, UPDATE_KEY, UPDATE_HASH_KEY, SECRET_KEY, KEY_PLAIN];
+const SHARED_KEYS = [CFG_KEY, POS_KEY, UPDATE_KEY, UPDATE_HASH_KEY, SECRET_KEY, KEY_PLAIN, VENICE_LICENSE_KEY];
 const mem = new Map();
 const storageSubs = new Set();
 let hydrated = !gm;
@@ -151,12 +152,24 @@ function hydrate() {
         const v = await gm.get(k, null);
         if (v != null) {
           mem.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+          if (k === VENICE_LICENSE_KEY) {
+            try { localStorage.removeItem(k); } catch {}
+          }
         } else if (mem.has(k)) {
           // Migrate settings/API keys previously stored on this origin into
           // userscript-manager storage so they become available on every site.
-          try { await gm.set(k, mem.get(k)); } catch {}
+          try {
+            await gm.set(k, mem.get(k));
+            if (k === VENICE_LICENSE_KEY) {
+              try { localStorage.removeItem(k); } catch {}
+            }
+          } catch (e) {
+            if (k === VENICE_LICENSE_KEY) console.warn('[Page Pilot] could not migrate the Venice license to shared userscript storage:', e);
+          }
         }
-      } catch {}
+      } catch (e) {
+        if (k === VENICE_LICENSE_KEY) console.warn('[Page Pilot] could not read the Venice license from shared userscript storage:', e);
+      }
     }
     hydrated = true;
   })();
@@ -168,9 +181,32 @@ const gstore = {
   get: (k, d) => (mem.has(k) ? mem.get(k) : d),
   set: (k, v) => {
     mem.set(k, v);
-    try { localStorage.setItem(k, v); } catch {}
-    if (gm) { try { Promise.resolve(gm.set(k, v)).catch(() => {}); } catch {} }
-    try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {}
+    let localSaved = true;
+    if (k !== VENICE_LICENSE_KEY || !gm) {
+      try { localStorage.setItem(k, v); } catch { localSaved = false; }
+    }
+    if (gm) {
+      try {
+        const write = Promise.resolve(gm.set(k, v));
+        if (k === VENICE_LICENSE_KEY) {
+          return write.then(() => true).catch(e => {
+            console.warn('[Page Pilot] could not save the Venice license to shared userscript storage:', e);
+            return false;
+          });
+        }
+        return write.catch(() => {});
+      } catch (e) {
+        if (k === VENICE_LICENSE_KEY) {
+          console.warn('[Page Pilot] could not save the Venice license to shared userscript storage:', e);
+          return Promise.resolve(false);
+        }
+        return Promise.resolve();
+      }
+    }
+    if (k !== VENICE_LICENSE_KEY) {
+      try { window.__vppStorageChannel?.postMessage({ key: k, value: v }); } catch {}
+    }
+    return Promise.resolve(k === VENICE_LICENSE_KEY ? localSaved : undefined);
   },
   subscribe: fn => { storageSubs.add(fn); return () => storageSubs.delete(fn); }
 };
@@ -274,7 +310,8 @@ const store = {
       const raw = gstore.get(CFG_KEY, null);
       const v = raw ? { ...DEFAULTS, ...(typeof raw === 'string' ? JSON.parse(raw) : raw) } : { ...DEFAULTS };
       v.model = typeof v.model === 'string' && v.model.trim() ? v.model.trim() : DEFAULT_MODEL;
-      v.panelWidth = Math.max(340, Math.min(600, Number(v.panelWidth) || 440));
+      v.panelWidth = Math.max(360, Math.min(600, Number(v.panelWidth) || 440));
+      v.panelHeight = Math.max(360, Math.min(900, Number(v.panelHeight) || DEFAULTS.panelHeight));
       v.apiKey = '';
       return v;
     } catch { return { ...DEFAULTS }; }
@@ -282,11 +319,11 @@ const store = {
   async write(v) {
     const copy = { ...v, model: (v.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL };
     const plain = (v.apiKey || '').trim();
-    try { gstore.set(KEY_PLAIN, plain); } catch {}
-    try { gstore.set(CFG_KEY, JSON.stringify({ ...copy, apiKey: '' })); } catch {}
+    try { await gstore.set(KEY_PLAIN, plain); } catch {}
+    try { await gstore.set(CFG_KEY, JSON.stringify({ ...copy, apiKey: '' })); } catch {}
     const enc = await sealSecret(plain);
     if (enc) {
-      try { gstore.set(CFG_KEY, JSON.stringify({ ...copy, apiKey: enc })); } catch {}
+      try { await gstore.set(CFG_KEY, JSON.stringify({ ...copy, apiKey: enc })); } catch {}
     }
   }
 };
@@ -302,7 +339,8 @@ gstore.subscribe?.((key, value) => {
       incoming.typeSpeed = Math.max(0, Math.min(120, Number(incoming.typeSpeed) || 0));
       incoming.quizDelay = Math.max(0, Math.min(900, Number(incoming.quizDelay) || 0));
       incoming.transparency = Math.max(20, Math.min(100, Number(incoming.transparency) || 92));
-      incoming.panelWidth = Math.max(340, Math.min(600, Number(incoming.panelWidth) || 440));
+      incoming.panelWidth = Math.max(360, Math.min(600, Number(incoming.panelWidth) || 440));
+      incoming.panelHeight = Math.max(360, Math.min(900, Number(incoming.panelHeight) || DEFAULTS.panelHeight));
       const keepKey = cfg.apiKey;
       const keepModel = cfg.model;
       incoming.apiKey = keepKey;
@@ -312,9 +350,9 @@ gstore.subscribe?.((key, value) => {
       applyTheme();
       placePanel();
       if (settingsOpen && body) {
-        const fields = { k: 'apiKey', m: 'model', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency', pw: 'panelWidth' };
+        const fields = { k: 'apiKey', m: 'model', s: 'typeSpeed', t: 'includeText', i: 'includeImages', r: 'review', sa: 'silentAnswers', as: 'autoSubmit', a: 'autoRounds', qd: 'quizDelay', mo: 'motion', op: 'transparency', pw: 'panelWidth', 'ui-size': 'panelWidth', 'ui-height': 'panelHeight', 'ui-opacity': 'transparency' };
         for (const [id, keyName] of Object.entries(fields)) {
-          const el = settingsBody?.querySelector('#' + id) || body?.querySelector('#' + id);
+          const el = root?.getElementById(id) || settingsBody?.querySelector('#' + id) || body?.querySelector('#' + id);
           if (!el || document.activeElement === el) continue;
           if (el.type === 'checkbox') el.checked = !!cfg[keyName]; else el.value = cfg[keyName] ?? '';
         }
@@ -352,6 +390,7 @@ async function syncConfig() {
   await hydrate();
   const keepKey = cfg.apiKey;
   cfg = { ...store.read(), apiKey: keepKey };
+  veniceLicense = String(gstore.get(VENICE_LICENSE_KEY, '') || '').trim();
   const rawPos = gstore.get(POS_KEY, '');
   if (rawPos) {
     try {
@@ -964,7 +1003,7 @@ async function ensureGlass() {
       draggable: false, interaction: 'none',
       interactionStrength: 0, interactionRadius: 0,
       interactionViscosity: 0, magnify: 1,
-      tint: 'rgba(0,0,0,0.32)'
+      tint: 'rgba(14,11,24,0.62)'
     });
     if (!lens || epoch !== glassEpoch || !panel || cfg.theme !== 'glass' ||
         panel.style.display === 'none') {
@@ -1007,14 +1046,34 @@ function applyTheme() {
   root?.getElementById('style-glass')?.setAttribute('aria-checked', String(glass));
   root?.getElementById('motion-toggle')?.setAttribute('aria-checked', String(!!cfg.motion));
   const alpha = Math.max(20, Math.min(100, Number(cfg.transparency) || 92)) / 100;
+  const width = Math.max(360, Math.min(600, Number(cfg.panelWidth) || DEFAULTS.panelWidth));
+  const height = Math.max(360, Math.min(900, Number(cfg.panelHeight) || DEFAULTS.panelHeight));
+  uiRoot?.style.setProperty('--vpp-width', width + 'px');
+  uiRoot?.style.setProperty('--surface-opacity', Math.round(alpha * 100) + '%');
   panel?.style.setProperty('--vpp-bg-alpha', alpha.toFixed(2));
   if (panel) panel.style.setProperty('--vpp-alpha', alpha.toFixed(2));
+  const widthInput = root?.getElementById('ui-size');
+  if (widthInput) {
+    widthInput.value = String(width);
+    root.getElementById('size-value').textContent = width + ' px';
+  }
+  const heightInput = root?.getElementById('ui-height');
+  if (heightInput) {
+    heightInput.value = String(height);
+    root.getElementById('height-value').textContent = height + ' px';
+  }
+  const opacityInput = root?.getElementById('ui-opacity');
+  if (opacityInput) {
+    opacityInput.value = String(Math.round(alpha * 100));
+    root.getElementById('opacity-value').textContent = Math.round(alpha * 100) + '%';
+  }
   if (glass) {
     glassWanted = true;
     setTimeout(ensureGlass, 40);
   } else {
     dropGlass();
   }
+  if (panel && panel.style.display !== 'none') placePanel();
 }
 
 let updateCheckBusy = false;
@@ -1125,12 +1184,19 @@ async function checkForUpdate(manual = false) {
 function placePanel() {
   if (!panel || panel.style.display === 'none' || draggingPanel) return;
   let w;
-  const requested = Math.max(340, Math.min(600, Number(cfg.panelWidth) || 440));
+  const requested = Math.max(360, Math.min(600, Number(cfg.panelWidth) || 440));
   if (innerWidth <= 520) w = Math.min(requested, innerWidth - 24);
   else w = Math.min(requested, Math.max(340, innerWidth - 24));
-  const h = Math.min(620, innerHeight - 24);
+  const requestedHeight = Math.max(360, Math.min(900, Number(cfg.panelHeight) || DEFAULTS.panelHeight));
+  const h = Math.min(requestedHeight, Math.max(1, innerHeight - 24));
+  const popup = root?.getElementById('popup');
+  uiRoot?.style.setProperty('--vpp-width', w + 'px');
   panel.style.width = w + 'px';
   panel.style.height = h + 'px';
+  if (popup) {
+    popup.style.height = popup.classList.contains('license-required') ? '' : h + 'px';
+    popup.style.maxHeight = `calc(100dvh - 24px)`;
+  }
   if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
     const left = Math.min(Math.max(12, pos.left), Math.max(12, innerWidth - w - 12));
     const top = Math.min(Math.max(12, pos.top), Math.max(12, innerHeight - h - 12));
@@ -2917,7 +2983,6 @@ function makeRoot() {
 }
 
 const VENICE_API_BASE = 'https://venice.primecreations.lol';
-const VENICE_LICENSE_KEY = 'vpp.venice.license.v1';
 let veniceLicense = String(gstore.get(VENICE_LICENSE_KEY, '') || '').trim();
 let veniceHeartbeatTimer = 0;
 let veniceStatsTimer = 0;
@@ -2940,9 +3005,12 @@ function setLicenseUI(active, message='') {
   root.getElementById('license-state').textContent=message || (active?'License active':'License required');
   root.getElementById('license-actions').hidden=!active;
   root.getElementById('popup-license-form').hidden=active;
-  root.getElementById('license-help').textContent=active?'Your license is connected securely to this browser.':'Activate your Venice license to connect Copilot and your dashboard stats.';
+  root.getElementById('license-help').textContent=active
+    ? (gstore.shared?'Saved in userscript storage and available across sites.':'Saved on this site only. Enable your userscript manager’s shared storage to sync across sites.')
+    : 'Activate your Venice license to connect Copilot and your dashboard stats.';
   root.getElementById('license-error').hidden=true;
   root.getElementById('popup').classList.toggle('license-required',!active);
+  placePanel();
 }
 function setOfflineBanner(offline) {
   root?.getElementById('offline-banner')?.setAttribute('aria-hidden',String(!(offline || !navigator.onLine)));
@@ -2952,7 +3020,18 @@ async function activateVppLicense(key) {
   const error=root.getElementById('license-error'), btn=root.getElementById('activate-popup-license');
   if(!key)return; btn.disabled=true; btn.textContent='Checking…';
   const prior=veniceLicense; veniceLicense=key;
-  try { const data=await veniceRequest('/api/public/v1/connect',{method:'POST'}); gstore.set(VENICE_LICENSE_KEY,key); setLicenseUI(true,data.connected?'Connected':'License active'); startVeniceHeartbeat(); await refreshVppStats(); }
+  try {
+    const data=await veniceRequest('/api/public/v1/connect',{method:'POST'});
+    const saved=await gstore.set(VENICE_LICENSE_KEY,key);
+    setLicenseUI(true,data.connected?'Connected':'License active');
+    if(!saved){
+      error.textContent='Connected for this session, but the license could not be saved. Check your userscript manager storage permissions.';
+      error.hidden=false;
+      root.getElementById('license-help').textContent='This license is active for this session only because shared storage could not save it.';
+    }
+    startVeniceHeartbeat();
+    await refreshVppStats();
+  }
   catch(e){veniceLicense=prior;error.textContent=e.message;error.hidden=false;setLicenseUI(!!prior,e.status===401?'License rejected':'Connection failed');}
   finally{btn.disabled=false;btn.textContent='Activate';}
 }
@@ -3290,6 +3369,26 @@ function build() {
     .vpp-root .popup > .tabs .tab { font:inherit; font-size:12px; font-weight:400; line-height:normal; color:var(--muted); padding:9px 4px; border-radius:6px; }
     .vpp-root .popup > .tabs .tab[aria-selected="true"] { background:transparent; color:var(--foreground); box-shadow:none; }
     @media(max-width:440px) { .vpp-root .popup > header.header { padding:18px 20px; } }
+    .vpp-root.glass-mode .popup.vpp-glass:not(.light) {
+      background:rgba(18,15,29,var(--vpp-bg-alpha,.92));
+      color:#f7f5ff;
+      border-color:rgba(205,190,255,.26);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 24px 70px -22px rgba(0,0,0,.72);
+      -webkit-backdrop-filter:blur(24px) saturate(145%);
+      backdrop-filter:blur(24px) saturate(145%);
+    }
+    .vpp-root.glass-mode .popup.vpp-glass:not(.light) .license-section,
+    .vpp-root.glass-mode .popup.vpp-glass:not(.light) .style-option {
+      background:rgba(255,255,255,.045);
+    }
+    .vpp-root.glass-mode .popup.vpp-glass.light {
+      background:rgba(242,240,250,var(--vpp-bg-alpha,.92));
+      color:#282434;
+      border-color:rgba(82,68,124,.2);
+      -webkit-backdrop-filter:blur(24px) saturate(145%);
+      backdrop-filter:blur(24px) saturate(145%);
+    }
+    .vpp-root .popup .content { max-height:none; }
   `;
   shadow.insertBefore(style, uiRoot);
   panel = document.createElement('div');
@@ -3329,7 +3428,7 @@ function build() {
           <div class="copilot"><h2 class="copilot-title"><svg aria-hidden="true"><use href="#sparkles"/></svg>A little help from Copilot</h2><p>Less busywork. More possibilities.<br>Your browser companion is one click away.</p><button class="primary-button orbit-button" id="open-copilot"><svg class="start" aria-hidden="true"><use href="#sparkles"/></svg>Ask Copilot<svg class="end" aria-hidden="true"><use href="#chevron"/></svg></button></div>
         </section>
         <section id="activity-panel" role="tabpanel" aria-labelledby="tab-activity" hidden><div class="eyebrow">Your browser toolkit</div><h2 class="panel-title">Recent activity</h2><p class="panel-description">A small window into what your scripts are doing.</p><div class="empty"><svg aria-hidden="true"><use href="#activity"/></svg><h3>Nothing here just yet</h3><p>Connect your extension to see real script runs<br>and website activity here.</p></div><a class="secondary-button" href="/activity" target="_blank" rel="noopener">Open activity dashboard<svg aria-hidden="true"><use href="#arrow"/></svg></a></section>
-        <section id="settings-panel" role="tabpanel" aria-labelledby="tab-settings" hidden><div class="eyebrow">Make yourself at home</div><h2 class="panel-title">Preferences</h2><p class="panel-description">Small adjustments for a better browsing experience.</p><section class="ui-settings" aria-labelledby="ui-settings-title"><div class="ui-section-heading"><h3 id="ui-settings-title">UI appearance</h3><span>Make it yours</span></div><div class="style-options" role="radiogroup" aria-label="UI style"><button class="style-option" id="style-stale" role="radio" aria-checked="true"><span class="style-swatch solid-swatch" aria-hidden="true"><i></i><i></i><i></i></span><strong>Stale UI</strong><small>Solid & focused</small></button><button class="style-option" id="style-glass" role="radio" aria-checked="false"><span class="style-swatch glass-swatch" aria-hidden="true"><i></i><i></i><i></i></span><strong>Glassmorphic UI</strong><small>Powered by GlassGL</small></button></div><div class="range-setting"><div><label for="ui-opacity">Opacity</label><output id="opacity-value" for="ui-opacity">96%</output></div><input type="range" id="ui-opacity" min="45" max="100" value="96" step="1"><p>Adjust the surfaces, keeping text clear.</p></div><div class="range-setting"><div><label for="ui-size">Popup size</label><output id="size-value" for="ui-size">400 px</output></div><input type="range" id="ui-size" min="360" max="480" value="400" step="10"><p>Width adapts to your available screen space.</p></div><div class="ui-controls"><button class="subtle" id="reset-appearance">Reset appearance</button><button class="subtle" id="reset-position">Center window</button></div><p class="glass-status" id="glass-status" role="status" hidden></p></section><div class="setting"><div><h3>Dark appearance</h3><p>Keep things easy on the eyes.</p></div><button class="switch" id="theme-toggle" role="switch" aria-label="Dark appearance" aria-checked="true"><span></span></button></div><div class="setting"><div><h3>Page context</h3><p>Include the current page when asking Copilot.</p></div><button class="switch" role="switch" aria-label="Page context" aria-checked="false"><span></span></button></div><div class="setting"><div><h3>Activity notifications</h3><p>A quiet heads-up when a script finishes.</p></div><button class="switch" role="switch" aria-label="Activity notifications" aria-checked="false"><span></span></button></div><a class="secondary-button" href="/keys" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#lock"/></svg>License & API documentation<svg aria-hidden="true"><use href="#arrow"/></svg></a><div class="setting"><div><h3>Animated effects</h3><p>Glowing outlines and gentle transitions.</p></div><button class="switch" id="motion-toggle" role="switch" aria-label="Animated effects" aria-checked="true"><span></span></button></div><p class="settings-note">Drag the top bar to move this window. Appearance preferences apply to this session.</p></section>
+        <section id="settings-panel" role="tabpanel" aria-labelledby="tab-settings" hidden><div class="eyebrow">Make yourself at home</div><h2 class="panel-title">Preferences</h2><p class="panel-description">Small adjustments for a better browsing experience.</p><section class="ui-settings" aria-labelledby="ui-settings-title"><div class="ui-section-heading"><h3 id="ui-settings-title">UI appearance</h3><span>Make it yours</span></div><div class="style-options" role="radiogroup" aria-label="UI style"><button class="style-option" id="style-stale" role="radio" aria-checked="true"><span class="style-swatch solid-swatch" aria-hidden="true"><i></i><i></i><i></i></span><strong>Stale UI</strong><small>Solid & focused</small></button><button class="style-option" id="style-glass" role="radio" aria-checked="false"><span class="style-swatch glass-swatch" aria-hidden="true"><i></i><i></i><i></i></span><strong>Glassmorphic UI</strong><small>Powered by GlassGL</small></button></div><div class="range-setting"><div><label for="ui-opacity">Opacity</label><output id="opacity-value" for="ui-opacity">92%</output></div><input type="range" id="ui-opacity" min="45" max="100" value="92" step="1"><p>Adjust the surfaces, keeping text clear.</p></div><div class="range-setting"><div><label for="ui-size">Popup width</label><output id="size-value" for="ui-size">440 px</output></div><input type="range" id="ui-size" min="360" max="600" value="440" step="10"><p>Width adapts to your available screen space.</p></div><div class="range-setting"><div><label for="ui-height">Popup height</label><output id="height-value" for="ui-height">620 px</output></div><input type="range" id="ui-height" min="360" max="900" value="620" step="20"><p>Choose more vertical space; the popup still fits your screen.</p></div><div class="ui-controls"><button class="subtle" id="reset-appearance">Reset appearance</button><button class="subtle" id="reset-position">Center window</button></div><p class="glass-status" id="glass-status" role="status" hidden></p></section><div class="setting"><div><h3>Dark appearance</h3><p>Keep things easy on the eyes.</p></div><button class="switch" id="theme-toggle" role="switch" aria-label="Dark appearance" aria-checked="true"><span></span></button></div><div class="setting"><div><h3>Page context</h3><p>Include the current page when asking Copilot.</p></div><button class="switch" role="switch" aria-label="Page context" aria-checked="false"><span></span></button></div><div class="setting"><div><h3>Activity notifications</h3><p>A quiet heads-up when a script finishes.</p></div><button class="switch" role="switch" aria-label="Activity notifications" aria-checked="false"><span></span></button></div><a class="secondary-button" href="/keys" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#lock"/></svg>License & API documentation<svg aria-hidden="true"><use href="#arrow"/></svg></a><div class="setting"><div><h3>Animated effects</h3><p>Glowing outlines and gentle transitions.</p></div><button class="switch" id="motion-toggle" role="switch" aria-label="Animated effects" aria-checked="true"><span></span></button></div><p class="settings-note">Drag the top bar to move this window. Size, opacity, and UI style are saved to this userscript.</p></section>
         <section id="ai-panel" role="tabpanel" aria-labelledby="tab-ai" hidden>
           <div class="ai-heading"><div><div class="eyebrow"><svg aria-hidden="true"><use href="#sparkles"/></svg>Your website copilot</div><h2 class="panel-title">See the possibilities.</h2></div><span class="ai-badge">Copilot</span></div>
           <p class="panel-description">Scan a page. Start a conversation.<br>Review the next steps, all in one place.</p>
@@ -3431,28 +3530,38 @@ function build() {
   pageContextToggle.onclick=e=>{pageContextEnabled=e.currentTarget.getAttribute('aria-checked')!=='true';e.currentTarget.setAttribute('aria-checked',String(pageContextEnabled));};
   root.getElementById('motion-toggle').onclick = e => { cfg.motion=e.currentTarget.getAttribute('aria-checked')!=='true'; applyTheme(); };
   root.getElementById('ui-size').oninput = e => {
-    const width=Math.max(360,Math.min(480,Number(e.target.value)||400));
+    const width=Math.max(360,Math.min(600,Number(e.target.value)||DEFAULTS.panelWidth));
     e.target.value=String(width);
+    cfg.panelWidth=width;
     root.getElementById('size-value').textContent=width+' px';
-    uiRoot.style.setProperty('--vpp-width',width+'px');
+    placePanel();
   };
+  root.getElementById('ui-size').onchange = async () => { await store.write(cfg); };
+  root.getElementById('ui-height').oninput = e => {
+    const height=Math.max(360,Math.min(900,Number(e.target.value)||DEFAULTS.panelHeight));
+    e.target.value=String(height);
+    cfg.panelHeight=height;
+    root.getElementById('height-value').textContent=height+' px';
+    placePanel();
+  };
+  root.getElementById('ui-height').onchange = async () => { await store.write(cfg); };
   root.getElementById('ui-opacity').oninput = e => {
     const opacity=Math.max(45,Math.min(100,Number(e.target.value)||96));
     e.target.value=String(opacity);
+    cfg.transparency=opacity;
     root.getElementById('opacity-value').textContent=opacity+'%';
-    uiRoot.style.setProperty('--surface-opacity',opacity+'%');
+    applyTheme();
   };
+  root.getElementById('ui-opacity').onchange = async () => { await store.write(cfg); };
   root.getElementById('reset-appearance').onclick = () => {
     root.getElementById('popup').classList.remove('light');
     root.getElementById('theme-toggle').setAttribute('aria-checked','true');
     cfg.theme='dark';
+    cfg.panelWidth=DEFAULTS.panelWidth;
+    cfg.panelHeight=DEFAULTS.panelHeight;
+    cfg.transparency=DEFAULTS.transparency;
     applyTheme();
-    root.getElementById('ui-size').value=400;
-    root.getElementById('size-value').textContent='400 px';
-    uiRoot.style.setProperty('--vpp-width','400px');
-    root.getElementById('ui-opacity').value=96;
-    root.getElementById('opacity-value').textContent='96%';
-    uiRoot.style.setProperty('--surface-opacity','96%');
+    void store.write(cfg);
   };
   root.getElementById('reset-position').onclick = () => { pos=null; placePanel(); savePos(); };
   root.getElementById('ai-message').addEventListener('keydown', e => { if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();root.getElementById('ai-chat-form').requestSubmit();} });
@@ -3460,8 +3569,8 @@ function build() {
   document.documentElement.appendChild(host);
   setOfflineBanner(!navigator.onLine);
   root.getElementById('site-toggle').setAttribute('aria-checked',String(siteEnabled));
-  root.getElementById('style-stale').onclick=()=>{cfg.theme='dark';applyTheme();root.getElementById('style-stale').setAttribute('aria-checked','true');root.getElementById('style-glass').setAttribute('aria-checked','false');};
-  root.getElementById('style-glass').onclick=()=>{cfg.theme='glass';applyTheme();root.getElementById('style-stale').setAttribute('aria-checked','false');root.getElementById('style-glass').setAttribute('aria-checked','true');};
+  root.getElementById('style-stale').onclick=()=>{cfg.theme='dark';applyTheme();void store.write(cfg);};
+  root.getElementById('style-glass').onclick=()=>{cfg.theme='glass';applyTheme();void store.write(cfg);};
   root.getElementById('website-title').textContent = document.title || location.hostname;
   root.getElementById('website-host').textContent = location.hostname;
   root.getElementById('scan-site-title').textContent = document.title || location.hostname;
