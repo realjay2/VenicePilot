@@ -2924,6 +2924,7 @@ let veniceStatsTimer = 0;
 let veniceMessages = [];
 let veniceRequestBusy = false;
 let veniceAbortController = null;
+let pageContextEnabled = true;
 const SITE_ENABLED_KEY = 'vpp.site.enabled.' + location.hostname;
 let siteEnabled = gstore.get(SITE_ENABLED_KEY, 'true') !== 'false';
 async function veniceRequest(path, options={}) {
@@ -2980,7 +2981,17 @@ function startVeniceHeartbeat(){
 async function refreshVppStats(){if(!veniceLicense)return;try{const d=await veniceRequest('/api/public/v1/stats');const s=d.stats||{};const vals=[s.scriptRuns??0,s.siteVisits??0,s.aiRequests??0,s.connectedSites??0,s.tokens??0];const stats=root?.querySelectorAll('.stat strong');if(stats?.length){stats[0].innerHTML=`${Number(vals[0]).toLocaleString()}<span>lifetime</span>`;stats[1].innerHTML=`${Number(vals[1]).toLocaleString()}<span>lifetime</span>`;}const labels=root?.querySelector('.section-heading .subtle');if(labels)labels.textContent=`${vals[3]} connected sites`;const activity=root?.getElementById('activity-panel');if(activity){let box=activity.querySelector('.empty');if(box){const recent=Array.isArray(d.recent)?d.recent:[];box.innerHTML=recent.length?recent.slice(0,20).map(x=>`<div class="chat-bubble">${esc(x.title||x.kind||'Activity')} · ${esc(x.kind||'event')}</div>`).join(''):'<h3>No recent activity</h3><p>Reported events will appear here.</p>';}}}catch(e){console.warn('[Page Pilot] stats request failed:',e.message);}}
 async function reportVeniceActivity(kind){if(!veniceLicense || location.protocol!=='https:')return;const eventId=crypto.randomUUID();try{await veniceRequest('/api/public/v1/activity',{method:'POST',body:JSON.stringify({eventId,kind,siteUrl:location.origin,title:(document.title||location.hostname).slice(0,160),logoUrl:new URL('/favicon.ico',location.origin).href})});}catch(e){console.warn('[Page Pilot] activity report failed:',e.message);}}
 function renderVeniceChat(){const box=root?.getElementById('chat-messages');if(!box)return;box.innerHTML=veniceMessages.length?veniceMessages.map(m=>`<div class="chat-bubble ${m.role==='user'?'user':'model'}">${esc(m.text)}</div>`).join(''):'<div class="chat-empty"><p>What would you like to do here?</p><span>Start a conversation with Copilot.</span></div>';box.scrollTop=box.scrollHeight;}
-async function sendVeniceCopilot(text,pageContext=''){
+function getVenicePageContext(){
+  const pageText=String(document.body?.innerText||'').trim().slice(0,8000);
+  if(!pageText)return '';
+  return [
+    `Page title: ${(document.title||'Untitled page').slice(0,200)}`,
+    `URL: ${location.origin}${location.pathname}`,
+    'Visible page text:',
+    pageText
+  ].join('\n');
+}
+async function sendVeniceCopilot(text,{pageContext=null,isScan=false}={}){
   if(veniceRequestBusy)return;
   if(!veniceLicense){
     selectVppTab('settings');
@@ -2988,10 +2999,10 @@ async function sendVeniceCopilot(text,pageContext=''){
     root.getElementById('license-error').hidden=false;
     return;
   }
+  if(pageContext===null&&pageContextEnabled)pageContext=getVenicePageContext();
   if(veniceMessages.length>=10)veniceMessages=veniceMessages.slice(-10);
   veniceMessages.push({role:'user',text});
   renderVeniceChat();
-  const isScan=!!pageContext;
   if(!isScan)input.value='';
   veniceRequestBusy=true;
   const send=root.getElementById('ai-chat-form').querySelector('button[type=submit]');
@@ -3037,16 +3048,10 @@ async function scanVenicePage(){
   if(!siteEnabled){caption.textContent='Page Pilot is disabled for this website. Turn it back on in Overview.';return;}
   if(veniceRequestBusy)return;
   if(!veniceLicense){await sendVeniceCopilot('Scan this page.');return;}
-  const pageText=String(document.body?.innerText||'').trim().slice(0,8000);
-  if(!pageText){caption.textContent='There is no readable page text to scan.';return;}
-  const context=[
-    `Page title: ${(document.title||'Untitled page').slice(0,200)}`,
-    `URL: ${location.origin}${location.pathname}`,
-    'Visible page text:',
-    pageText
-  ].join('\n');
+  const pageContext=getVenicePageContext();
+  if(!pageContext){caption.textContent='There is no readable page text to scan.';return;}
   caption.textContent='Scanning with Venice Copilot…';
-  await sendVeniceCopilot('Scan this page. Give me a concise summary, key details, and useful next steps. Do not change or submit anything on the page.',context);
+  await sendVeniceCopilot('Scan this page. Give me a concise summary, key details, and useful next steps. Do not change or submit anything on the page.',{pageContext,isScan:true});
 }
 
 function build() {
@@ -3209,6 +3214,10 @@ function build() {
   root.getElementById('close-popup')?.addEventListener('click', close);
   root.getElementById('site-toggle').onclick = e => { siteEnabled=!siteEnabled; gstore.set(SITE_ENABLED_KEY,String(siteEnabled)); e.currentTarget.setAttribute('aria-checked',String(siteEnabled)); };
   root.getElementById('theme-toggle').onclick = e => { const b=e.currentTarget; const on=b.getAttribute('aria-checked')!=='true'; b.setAttribute('aria-checked',String(on)); root.getElementById('popup').classList.toggle('light',!on); };
+  const pageContextToggle=root.querySelector('[aria-label="Page context"]');
+  pageContextToggle.id='page-context-toggle';
+  pageContextToggle.setAttribute('aria-checked',String(pageContextEnabled));
+  pageContextToggle.onclick=e=>{pageContextEnabled=e.currentTarget.getAttribute('aria-checked')!=='true';e.currentTarget.setAttribute('aria-checked',String(pageContextEnabled));};
   root.getElementById('motion-toggle').onclick = e => { cfg.motion=e.currentTarget.getAttribute('aria-checked')!=='true'; applyTheme(); };
   root.getElementById('ui-size').oninput = e => {
     const width=Math.max(360,Math.min(480,Number(e.target.value)||400));
@@ -3251,7 +3260,7 @@ function build() {
 }
 
 function selectVppTab(name) {
-  const ids=['overview','ai','activity-panel','settings-panel']; const tabs=['tab-overview','tab-ai','tab-activity','tab-settings'];
+  const ids=['overview','ai-panel','activity-panel','settings-panel']; const tabs=['tab-overview','tab-ai','tab-activity','tab-settings'];
   const index={overview:0,ai:1,activity:2,settings:3}[name] ?? 0;
   root.getElementById('tab-indicator')?.style.setProperty('--tab-index',String(index));
   ids.forEach((id,i)=>{const el=root.getElementById(id);if(el)el.hidden=i!==index;const t=root.getElementById(tabs[i]);if(t)t.setAttribute('aria-selected',String(i===index));});
